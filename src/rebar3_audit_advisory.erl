@@ -3,14 +3,14 @@
 -export([fetch/1]).
 
 -ifdef(TEST).
--export([next_url/1, rate_limit/3]).
+-export([next_url/1, rate_limit/4, decide/6]).
 -endif.
 
 -define(API_URL, "https://api.github.com/advisories").
 -define(PER_PAGE, 100).
 -define(MAX_PAGES, 100).
 -define(MAX_WAIT, 60).
--define(RETRIES, 3).
+-define(WAIT_BUDGET, 180).
 
 -type advisory() :: #{
     ghsa_id := binary(),
@@ -36,7 +36,7 @@ fetch(Token) ->
     InitialURL = lists:flatten(
         io_lib:format("~s?ecosystem=erlang&per_page=~b", [?API_URL, ?PER_PAGE])
     ),
-    fetch_pages(Token, InitialURL, 1, ?RETRIES, []).
+    fetch_pages(Token, InitialURL, 1, ?WAIT_BUDGET, []).
 
 %%--------------------------------------------------------------------
 %% Internal
@@ -51,16 +51,16 @@ ensure_started() ->
 %% header carries the full next-page URL (with an `after` cursor). Follow that
 %% rather than incrementing a `page` number, which the endpoint ignores - doing
 %% so re-fetches page one forever once an ecosystem exceeds one page.
-fetch_pages(_Token, _URL, Page, _Retries, _Acc) when Page > ?MAX_PAGES ->
+fetch_pages(_Token, _URL, Page, _Budget, _Acc) when Page > ?MAX_PAGES ->
     {error, too_many_pages};
-fetch_pages(Token, URL, Page, Retries, Acc) ->
+fetch_pages(Token, URL, Page, Budget, Acc) ->
     Headers = headers(Token),
     SSLOpts = ssl_opts(),
     Request = {URL, Headers},
     HttpOpts = [{ssl, SSLOpts}, {timeout, 30000}],
     Opts = [{body_format, binary}, {full_result, true}],
     case httpc:request(get, Request, HttpOpts, Opts) of
-        {ok, {{_, 200, _}, RespHeaders, Body}} ->
+        {ok, {{_, 200, _}, RespHeaders, Body}} when is_binary(Body) ->
             case json:decode(Body) of
                 Advisories when is_list(Advisories) ->
                     Parsed = [parse_advisory(A) || A <- Advisories],
@@ -70,7 +70,7 @@ fetch_pages(Token, URL, Page, Retries, Acc) ->
                                 Token,
                                 NextURL,
                                 Page + 1,
-                                ?RETRIES,
+                                Budget,
                                 Acc ++ Parsed
                             );
                         none ->
@@ -79,48 +79,94 @@ fetch_pages(Token, URL, Page, Retries, Acc) ->
                 _ ->
                     {error, {unexpected_response, Body}}
             end;
-        {ok, {{_, Status, _}, RespHeaders, Body}} ->
+        {ok, {{_, Status, _}, RespHeaders, Body}} when
+            is_integer(Status), is_list(RespHeaders), is_binary(Body)
+        ->
             Now = erlang:system_time(second),
-            case rate_limit(Status, RespHeaders, Now) of
-                {wait, Seconds} when Seconds =< ?MAX_WAIT, Retries > 0 ->
-                    timer:sleep(max(Seconds, 1) * 1000),
-                    fetch_pages(Token, URL, Page, Retries - 1, Acc);
-                {wait, Seconds} ->
-                    {error, {rate_limited, Token =/= undefined, Seconds}};
-                none ->
-                    {error, {http_error, Status, Body}}
+            case
+                decide(
+                    Status, RespHeaders, Body, Now, Budget, Token =/= undefined
+                )
+            of
+                {retry, Seconds} ->
+                    rebar_api:warn(
+                        "GitHub rate limit reached, retrying in ~b seconds", [
+                            Seconds
+                        ]
+                    ),
+                    timer:sleep(Seconds * 1000),
+                    fetch_pages(Token, URL, Page, Budget - Seconds, Acc);
+                {error, _} = Error ->
+                    Error
             end;
         {error, Reason} ->
             {error, Reason}
     end.
 
-%% GitHub answers a rate limit with 429, or 403 with `x-ratelimit-remaining: 0`
-%% or a `retry-after` header. Any other 403 is a real refusal. The wait comes
-%% from `retry-after`, else from the `x-ratelimit-reset` epoch.
-rate_limit(Status, Headers, Now) when Status =:= 403; Status =:= 429 ->
+%% A short rate limit is waited out, from one wait budget for the whole run;
+%% anything else is an error.
+%% Headers come straight from httpc, untyped: a list of `{Name, Value}` strings.
+-spec decide(integer(), dynamic(), binary(), integer(), integer(), boolean()) ->
+    {retry, integer()} | {error, term()}.
+decide(Status, Headers, Body, Now, Budget, HasToken) ->
+    case rate_limit(Status, Headers, Body, Now) of
+        {wait, 0} when Budget >= 1 ->
+            {retry, 1};
+        {wait, Seconds} when Seconds =< ?MAX_WAIT, Seconds =< Budget ->
+            {retry, Seconds};
+        {wait, Seconds} ->
+            {error, {rate_limited, HasToken, Seconds}};
+        none ->
+            {error, {http_error, Status, Body}}
+    end.
+
+%% GitHub answers a rate limit with 429, or with 403 and one of:
+%% `x-ratelimit-remaining: 0`, a `retry-after` header, or (for a secondary
+%% limit) only a message saying so, after which it asks for a minute's wait.
+%% Any other 403 is a real refusal. The wait comes from `retry-after`, else from
+%% the `x-ratelimit-reset` epoch.
+-spec rate_limit(integer(), dynamic(), binary(), integer()) ->
+    {wait, non_neg_integer()} | none.
+rate_limit(Status, Headers, Body, Now) when Status =:= 403; Status =:= 429 ->
     RetryAfter = int_header("retry-after", Headers),
     Remaining = int_header("x-ratelimit-remaining", Headers),
     Reset = int_header("x-ratelimit-reset", Headers),
     Limited =
-        Status =:= 429 orelse RetryAfter =/= undefined orelse Remaining =:= 0,
+        Status =:= 429 orelse RetryAfter =/= undefined orelse Remaining =:= 0 orelse
+            mentions_rate_limit(Body),
     case {Limited, RetryAfter, Reset} of
         {false, _, _} -> none;
         {true, undefined, undefined} -> {wait, ?MAX_WAIT};
-        {true, undefined, _} -> {wait, max(Reset - Now, 0)};
-        {true, _, _} -> {wait, RetryAfter}
+        {true, undefined, _} -> {wait, non_negative(Reset - Now)};
+        {true, _, _} -> {wait, non_negative(RetryAfter)}
     end;
-rate_limit(_Status, _Headers, _Now) ->
+rate_limit(_Status, _Headers, _Body, _Now) ->
     none.
 
+-spec non_negative(integer()) -> non_neg_integer().
+non_negative(N) when N < 0 -> 0;
+non_negative(N) -> N.
+
+mentions_rate_limit(Body) ->
+    re:run(Body, "rate limit", [caseless]) =/= nomatch.
+
+-spec int_header(string(), dynamic()) -> integer() | undefined.
 int_header(Name, Headers) ->
-    case proplists:get_value(Name, Headers) of
+    case header(Name, Headers) of
         undefined ->
             undefined;
         Value ->
             case string:to_integer(Value) of
-                {N, ""} -> N;
+                {N, ""} when is_integer(N) -> N;
                 _ -> undefined
             end
+    end.
+
+-spec header(string(), dynamic()) -> dynamic().
+header(Name, Headers) ->
+    case lists:keyfind(Name, 1, Headers) of
+        {Name, Value} -> Value;
+        false -> undefined
     end.
 
 headers(undefined) ->
@@ -158,7 +204,8 @@ next_url_segment([Segment | Rest]) ->
             next_url_segment(Rest);
         _ ->
             case re:run(Segment, "<([^>]+)>", [{capture, [1], list}]) of
-                {match, [URL]} -> {ok, URL};
+                {match, [URL = ?API_URL "?" ++ _]} -> {ok, URL};
+                {match, _} -> none;
                 nomatch -> next_url_segment(Rest)
             end
     end.
