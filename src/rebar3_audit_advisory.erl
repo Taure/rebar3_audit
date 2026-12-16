@@ -3,12 +3,14 @@
 -export([fetch/1]).
 
 -ifdef(TEST).
--export([next_url/1]).
+-export([next_url/1, rate_limit/3]).
 -endif.
 
 -define(API_URL, "https://api.github.com/advisories").
 -define(PER_PAGE, 100).
 -define(MAX_PAGES, 100).
+-define(MAX_WAIT, 60).
+-define(RETRIES, 3).
 
 -type advisory() :: #{
     ghsa_id := binary(),
@@ -34,7 +36,7 @@ fetch(Token) ->
     InitialURL = lists:flatten(
         io_lib:format("~s?ecosystem=erlang&per_page=~b", [?API_URL, ?PER_PAGE])
     ),
-    fetch_pages(Token, InitialURL, 1, []).
+    fetch_pages(Token, InitialURL, 1, ?RETRIES, []).
 
 %%--------------------------------------------------------------------
 %% Internal
@@ -49,9 +51,9 @@ ensure_started() ->
 %% header carries the full next-page URL (with an `after` cursor). Follow that
 %% rather than incrementing a `page` number, which the endpoint ignores - doing
 %% so re-fetches page one forever once an ecosystem exceeds one page.
-fetch_pages(_Token, _URL, Page, _Acc) when Page > ?MAX_PAGES ->
+fetch_pages(_Token, _URL, Page, _Retries, _Acc) when Page > ?MAX_PAGES ->
     {error, too_many_pages};
-fetch_pages(Token, URL, Page, Acc) ->
+fetch_pages(Token, URL, Page, Retries, Acc) ->
     Headers = headers(Token),
     SSLOpts = ssl_opts(),
     Request = {URL, Headers},
@@ -65,7 +67,11 @@ fetch_pages(Token, URL, Page, Acc) ->
                     case next_url(RespHeaders) of
                         {ok, NextURL} ->
                             fetch_pages(
-                                Token, NextURL, Page + 1, Acc ++ Parsed
+                                Token,
+                                NextURL,
+                                Page + 1,
+                                ?RETRIES,
+                                Acc ++ Parsed
                             );
                         none ->
                             {ok, Acc ++ Parsed}
@@ -73,12 +79,48 @@ fetch_pages(Token, URL, Page, Acc) ->
                 _ ->
                     {error, {unexpected_response, Body}}
             end;
-        {ok, {{_, 403, _}, _, _}} ->
-            {error, rate_limited};
-        {ok, {{_, Status, _}, _, Body}} ->
-            {error, {http_error, Status, Body}};
+        {ok, {{_, Status, _}, RespHeaders, Body}} ->
+            Now = erlang:system_time(second),
+            case rate_limit(Status, RespHeaders, Now) of
+                {wait, Seconds} when Seconds =< ?MAX_WAIT, Retries > 0 ->
+                    timer:sleep(max(Seconds, 1) * 1000),
+                    fetch_pages(Token, URL, Page, Retries - 1, Acc);
+                {wait, Seconds} ->
+                    {error, {rate_limited, Token =/= undefined, Seconds}};
+                none ->
+                    {error, {http_error, Status, Body}}
+            end;
         {error, Reason} ->
             {error, Reason}
+    end.
+
+%% GitHub answers a rate limit with 429, or 403 with `x-ratelimit-remaining: 0`
+%% or a `retry-after` header. Any other 403 is a real refusal. The wait comes
+%% from `retry-after`, else from the `x-ratelimit-reset` epoch.
+rate_limit(Status, Headers, Now) when Status =:= 403; Status =:= 429 ->
+    RetryAfter = int_header("retry-after", Headers),
+    Remaining = int_header("x-ratelimit-remaining", Headers),
+    Reset = int_header("x-ratelimit-reset", Headers),
+    Limited =
+        Status =:= 429 orelse RetryAfter =/= undefined orelse Remaining =:= 0,
+    case {Limited, RetryAfter, Reset} of
+        {false, _, _} -> none;
+        {true, undefined, undefined} -> {wait, ?MAX_WAIT};
+        {true, undefined, _} -> {wait, max(Reset - Now, 0)};
+        {true, _, _} -> {wait, RetryAfter}
+    end;
+rate_limit(_Status, _Headers, _Now) ->
+    none.
+
+int_header(Name, Headers) ->
+    case proplists:get_value(Name, Headers) of
+        undefined ->
+            undefined;
+        Value ->
+            case string:to_integer(Value) of
+                {N, ""} -> N;
+                _ -> undefined
+            end
     end.
 
 headers(undefined) ->
