@@ -176,8 +176,16 @@ The GitHub Advisory API has rate limits:
 | No token | 60 requests/hour |
 | `GITHUB_TOKEN` | 5,000 requests/hour |
 
-In CI, `GITHUB_TOKEN` is automatically available. For local development,
-set `GITHUB_TOKEN` in your shell environment or pass `--token` explicitly.
+In GitHub Actions, map the workflow's token into the step's environment
+(`env: GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}`); it is not set by default.
+For local development, set `GITHUB_TOKEN` in your shell environment or pass
+`--token` explicitly.
+
+Without a token the limit is per IP address, and CI runners share addresses,
+so an unauthenticated audit on a shared runner can fail at random. When
+GitHub asks for a short wait (up to 60 seconds), the audit waits and retries,
+up to 180 seconds in a run. A longer limit fails the run with a message that
+says when it resets.
 
 A single audit run makes 1 request per 100 advisories in the Erlang
 ecosystem. As of 2025, this is typically 1-2 requests per run.

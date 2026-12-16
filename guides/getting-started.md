@@ -107,7 +107,8 @@ export GITHUB_TOKEN=ghp_xxxxx
 rebar3 audit
 ```
 
-In GitHub Actions, `GITHUB_TOKEN` is automatically available.
+In GitHub Actions, map the workflow's token into the step's environment:
+`env: GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}`. It is not set by default.
 
 ## Requirements
 

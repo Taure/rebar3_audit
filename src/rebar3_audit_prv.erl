@@ -78,6 +78,14 @@ format_error({vulnerabilities_found, Count}) ->
             _ -> "vulnerabilities"
         end
     ]);
+format_error({fetch_failed, {rate_limited, false, _Seconds}}) ->
+    "GitHub's rate limit was reached. Without a token GitHub allows 60 requests "
+    "an hour per IP address, and CI runners share addresses. Set GITHUB_TOKEN "
+    "or pass --token.";
+format_error({fetch_failed, {rate_limited, true, Seconds}}) ->
+    io_lib:format(
+        "GitHub's rate limit was reached; it resets in ~b seconds.", [Seconds]
+    );
 format_error({fetch_failed, Reason}) ->
     io_lib:format("Failed to fetch advisories: ~p", [Reason]);
 format_error(Reason) ->
