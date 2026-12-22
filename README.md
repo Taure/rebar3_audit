@@ -28,6 +28,7 @@ rebar3 audit
 | `--level` | `-l` | `low` | Minimum severity to fail on: `critical`, `high`, `medium`, `low` |
 | `--format` | `-f` | `human` | Output format: `human` or `json` |
 | `--ignore` | `-i` | — | GHSA ID to skip (repeat for multiple) |
+| `--otp` | | `false` | Also audit the OTP applications the project runs on |
 
 ```bash
 # Only fail on high and critical
@@ -38,7 +39,23 @@ rebar3 audit --format json
 
 # Ignore specific advisories
 rebar3 audit -i GHSA-xxxx-yyyy-zzzz -i GHSA-aaaa-bbbb-cccc
+
+# Include OTP itself (erts, ssl, ssh, ...)
+rebar3 audit --otp
 ```
+
+### OTP applications
+
+OTP vulnerabilities are not in GitHub's global advisory database. They are
+published as [repository advisories on erlang/otp](https://github.com/erlang/otp/security/advisories),
+with affected ranges per OTP application. With `--otp`, the plugin works out
+which OTP applications the project runs on (the `applications` and
+`included_applications` of your apps and deps, followed through OTP's own
+`.app` files, plus erts) and checks their installed versions. An unused
+application such as `ssh` is not reported unless something depends on it.
+
+The versions checked are those of the OTP that runs rebar3, so run the audit
+on the same OTP you ship.
 
 ## Example output
 
@@ -106,7 +123,7 @@ The `GITHUB_TOKEN` increases the API rate limit from 60 to 5,000 requests/hour.
 ## How it works
 
 1. Reads `rebar.lock` for Hex dependency names and versions
-2. Fetches advisories from the [GitHub Advisory Database REST API](https://docs.github.com/en/rest/security-advisories/global-advisories) (Erlang ecosystem)
+2. Fetches advisories from the [GitHub Advisory Database REST API](https://docs.github.com/en/rest/security-advisories/global-advisories) (Erlang ecosystem), and with `--otp` the erlang/otp repository advisories
 3. Matches each dependency version against advisory vulnerable ranges
 4. Filters by severity threshold (`--level`)
 5. Reports findings and exits with code 1 if any match

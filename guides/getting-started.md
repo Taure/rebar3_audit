@@ -110,6 +110,23 @@ rebar3 audit
 In GitHub Actions, map the workflow's token into the step's environment:
 `env: GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}`. It is not set by default.
 
+### `--otp` — audit OTP itself
+
+```bash
+rebar3 audit --otp
+```
+
+Also checks the OTP applications the project runs on (erts, kernel, ssl, ssh
+and so on) against the [erlang/otp security advisories](https://github.com/erlang/otp/security/advisories).
+Only applications your apps and deps depend on are checked, followed through
+OTP's own `.app` files, so a project that never depends on `ssh` gets no ssh
+findings. The versions are those of the OTP running rebar3; audit on the OTP
+you ship.
+
+OTP patches several release tracks at once. A version counts as fixed when it
+is at or past the fix on its own track (`1.20.3.8` fixes `1.20.3.x`), or past
+every listed fix.
+
 ## Requirements
 
 - **OTP 27+** — uses `json:decode/1` from the standard library
