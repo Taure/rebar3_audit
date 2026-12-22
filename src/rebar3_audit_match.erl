@@ -52,6 +52,7 @@ check_advisory(
                     {true, #{
                         ghsa_id => GhsaId,
                         cve_id => CveId,
+                        ecosystem => ~"hex",
                         package => PkgBin,
                         current_version => list_to_binary(Version),
                         severity => Severity,

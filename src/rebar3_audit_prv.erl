@@ -22,7 +22,9 @@ init(State) ->
             {format, $f, "format", {string, "human"},
                 "Output format: human, json"},
             {level, $l, "level", {string, "low"},
-                "Minimum severity to fail on: critical, high, medium, low"}
+                "Minimum severity to fail on: critical, high, medium, low"},
+            {otp, undefined, "otp", {boolean, false},
+                "Also audit the OTP applications the project runs on"}
         ]},
         {short_desc, "Audit dependencies for known vulnerabilities"},
         {desc,
@@ -38,36 +40,27 @@ do(State) ->
     Format = proplists:get_value(format, Args, "human"),
     Level = parse_level(proplists:get_value(level, Args, "low")),
     Deps = parse_lock(State),
-    case Deps of
-        [] ->
-            rebar_api:info("No dependencies found in lock file.", []),
-            {ok, State};
-        _ ->
-            rebar_api:info(
-                "Fetching advisories from GitHub Advisory Database...", []
-            ),
-            case rebar3_audit_advisory:fetch(Token) of
-                {ok, Advisories} ->
-                    Vulns = rebar3_audit_match:check(
-                        Deps, Advisories, IgnoreIds
-                    ),
-                    report(Vulns, Deps, Format),
-                    Failing = [
-                        V
-                     || #{severity := S} = V <- Vulns,
-                        severity_rank(S) >= Level
-                    ],
-                    case Failing of
-                        [] ->
-                            {ok, State};
-                        _ ->
-                            {error,
-                                {?MODULE,
-                                    {vulnerabilities_found, length(Failing)}}}
-                    end;
-                {error, Reason} ->
-                    {error, {?MODULE, {fetch_failed, Reason}}}
-            end
+    OtpApps =
+        case proplists:get_value(otp, Args, false) of
+            true -> rebar3_audit_otp:installed(app_roots(State));
+            false -> []
+        end,
+    case audit(Token, IgnoreIds, Deps, OtpApps) of
+        {ok, Vulns} ->
+            report(Vulns, length(Deps) + length(OtpApps), Format),
+            Failing = [
+                V
+             || #{severity := S} = V <- Vulns,
+                severity_rank(S) >= Level
+            ],
+            case Failing of
+                [] ->
+                    {ok, State};
+                _ ->
+                    {error, {?MODULE, {vulnerabilities_found, length(Failing)}}}
+            end;
+        {error, Reason} ->
+            {error, {?MODULE, {fetch_failed, Reason}}}
     end.
 
 format_error({vulnerabilities_found, Count}) ->
@@ -94,6 +87,46 @@ format_error(Reason) ->
 %%--------------------------------------------------------------------
 %% Internal
 %%--------------------------------------------------------------------
+
+audit(_Token, _IgnoreIds, [], []) ->
+    rebar_api:info("No dependencies found in lock file.", []),
+    {ok, []};
+audit(Token, IgnoreIds, Deps, OtpApps) ->
+    maybe
+        {ok, HexVulns} ?= audit_hex(Token, IgnoreIds, Deps),
+        {ok, OtpVulns} ?= audit_otp(Token, IgnoreIds, OtpApps),
+        {ok, HexVulns ++ OtpVulns}
+    end.
+
+audit_hex(_Token, _IgnoreIds, []) ->
+    {ok, []};
+audit_hex(Token, IgnoreIds, Deps) ->
+    rebar_api:info("Fetching advisories from GitHub Advisory Database...", []),
+    maybe
+        {ok, Advisories} ?= rebar3_audit_advisory:fetch(Token),
+        {ok, rebar3_audit_match:check(Deps, Advisories, IgnoreIds)}
+    end.
+
+audit_otp(_Token, _IgnoreIds, []) ->
+    {ok, []};
+audit_otp(Token, IgnoreIds, OtpApps) ->
+    rebar_api:info("Fetching OTP advisories from erlang/otp...", []),
+    maybe
+        {ok, Advisories} ?= rebar3_audit_advisory:fetch_otp(Token),
+        {ok, rebar3_audit_otp:check(OtpApps, Advisories, IgnoreIds)}
+    end.
+
+app_roots(State) ->
+    Apps = rebar_state:project_apps(State) ++ rebar_state:all_deps(State),
+    lists:usort(
+        [
+            Dep
+         || App <- Apps,
+            Details <- [rebar_app_info:app_details(App)],
+            Key <- [applications, included_applications],
+            Dep <- proplists:get_value(Key, Details, [])
+        ]
+    ).
 
 resolve_token(Args) ->
     case proplists:get_value(token, Args) of
@@ -147,6 +180,7 @@ pkg_version({pkg, _, Vsn}) -> binary_to_list(Vsn);
 pkg_version({pkg, _, Vsn, _}) -> binary_to_list(Vsn).
 
 vuln_to_map(#{
+    ecosystem := Ecosystem,
     ghsa_id := GhsaId,
     cve_id := CveId,
     package := Package,
@@ -160,6 +194,7 @@ vuln_to_map(#{
     #{
         <<"ghsa_id">> => GhsaId,
         <<"cve_id">> => CveId,
+        <<"ecosystem">> => Ecosystem,
         <<"package">> => Package,
         <<"current_version">> => CurrentVsn,
         <<"severity">> => Severity,
@@ -169,18 +204,16 @@ vuln_to_map(#{
         <<"url">> => Url
     }.
 
-report([], Deps, _Format) ->
-    rebar_api:info("No vulnerabilities found in ~b dependencies. ✓", [
-        length(Deps)
-    ]);
-report(Vulns, Deps, "json") ->
+report([], Scanned, _Format) ->
+    rebar_api:info("No vulnerabilities found in ~b dependencies. ✓", [Scanned]);
+report(Vulns, Scanned, "json") ->
     JSON = json:encode(#{
         <<"vulnerabilities">> => [vuln_to_map(V) || V <- Vulns],
-        <<"dependencies_scanned">> => length(Deps)
+        <<"dependencies_scanned">> => Scanned
     }),
     io:put_chars(JSON),
     io:nl();
-report(Vulns, Deps, _Human) ->
+report(Vulns, Scanned, _Human) ->
     rebar_api:warn(
         "~n╔══════════════════════════════════════════════════════════╗", []
     ),
@@ -190,7 +223,7 @@ report(Vulns, Deps, _Human) ->
             1 -> "vulnerability ";
             _ -> "vulnerabilities"
         end,
-        length(Deps)
+        Scanned
     ]),
     rebar_api:warn(
         "╚══════════════════════════════════════════════════════════╝~n", []

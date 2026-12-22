@@ -1,12 +1,14 @@
 -module(rebar3_audit_advisory).
 
--export([fetch/1]).
+-export([fetch/1, fetch_otp/1]).
 
 -ifdef(TEST).
--export([next_url/1, rate_limit/4, decide/6]).
+-export([next_url/1, rate_limit/4, decide/6, parse_otp_advisory/1]).
 -endif.
 
--define(API_URL, "https://api.github.com/advisories").
+-define(API_HOST, "https://api.github.com/").
+-define(API_URL, ?API_HOST "advisories").
+-define(OTP_URL, ?API_HOST "repos/erlang/otp/security-advisories").
 -define(PER_PAGE, 100).
 -define(MAX_PAGES, 100).
 -define(MAX_WAIT, 60).
@@ -27,7 +29,22 @@
     patched_version := binary() | null
 }.
 
--export_type([advisory/0, vulnerability/0]).
+-type otp_advisory() :: #{
+    ghsa_id := binary(),
+    cve_id := binary() | null,
+    summary := binary(),
+    severity := binary(),
+    url := binary(),
+    vulnerabilities := [otp_vulnerability()]
+}.
+
+-type otp_vulnerability() :: #{
+    package := binary(),
+    vulnerable_range := binary(),
+    patched_versions := [binary()]
+}.
+
+-export_type([advisory/0, vulnerability/0, otp_advisory/0, otp_vulnerability/0]).
 
 -spec fetch(Token :: string() | undefined) ->
     {ok, [advisory()]} | {error, term()}.
@@ -36,7 +53,19 @@ fetch(Token) ->
     InitialURL = lists:flatten(
         io_lib:format("~s?ecosystem=erlang&per_page=~b", [?API_URL, ?PER_PAGE])
     ),
-    fetch_pages(Token, InitialURL, 1, ?WAIT_BUDGET, []).
+    fetch_pages(hex, Token, InitialURL, 1, ?WAIT_BUDGET, []).
+
+%% OTP advisories are not in GitHub's global database. They are published as
+%% repository advisories on erlang/otp, with one entry per affected OTP
+%% application (ecosystem `otp`) next to the OTP release ranges.
+-spec fetch_otp(Token :: string() | undefined) ->
+    {ok, [otp_advisory()]} | {error, term()}.
+fetch_otp(Token) ->
+    ok = ensure_started(),
+    InitialURL = lists:flatten(
+        io_lib:format("~s?state=published&per_page=~b", [?OTP_URL, ?PER_PAGE])
+    ),
+    fetch_pages(otp, Token, InitialURL, 1, ?WAIT_BUDGET, []).
 
 %%--------------------------------------------------------------------
 %% Internal
@@ -51,9 +80,9 @@ ensure_started() ->
 %% header carries the full next-page URL (with an `after` cursor). Follow that
 %% rather than incrementing a `page` number, which the endpoint ignores - doing
 %% so re-fetches page one forever once an ecosystem exceeds one page.
-fetch_pages(_Token, _URL, Page, _Budget, _Acc) when Page > ?MAX_PAGES ->
+fetch_pages(_Kind, _Token, _URL, Page, _Budget, _Acc) when Page > ?MAX_PAGES ->
     {error, too_many_pages};
-fetch_pages(Token, URL, Page, Budget, Acc) ->
+fetch_pages(Kind, Token, URL, Page, Budget, Acc) ->
     Headers = headers(Token),
     SSLOpts = ssl_opts(),
     Request = {URL, Headers},
@@ -63,10 +92,11 @@ fetch_pages(Token, URL, Page, Budget, Acc) ->
         {ok, {{_, 200, _}, RespHeaders, Body}} when is_binary(Body) ->
             case json:decode(Body) of
                 Advisories when is_list(Advisories) ->
-                    Parsed = [parse_advisory(A) || A <- Advisories],
+                    Parsed = [parse(Kind, A) || A <- Advisories],
                     case next_url(RespHeaders) of
                         {ok, NextURL} ->
                             fetch_pages(
+                                Kind,
                                 Token,
                                 NextURL,
                                 Page + 1,
@@ -95,7 +125,9 @@ fetch_pages(Token, URL, Page, Budget, Acc) ->
                         ]
                     ),
                     timer:sleep(Seconds * 1000),
-                    fetch_pages(Token, URL, Page, Budget - Seconds, Acc);
+                    fetch_pages(
+                        Kind, Token, URL, Page, Budget - Seconds, Acc
+                    );
                 {error, _} = Error ->
                     Error
             end;
@@ -204,11 +236,14 @@ next_url_segment([Segment | Rest]) ->
             next_url_segment(Rest);
         _ ->
             case re:run(Segment, "<([^>]+)>", [{capture, [1], list}]) of
-                {match, [URL = ?API_URL "?" ++ _]} -> {ok, URL};
+                {match, [URL = ?API_HOST ++ _]} -> {ok, URL};
                 {match, _} -> none;
                 nomatch -> next_url_segment(Rest)
             end
     end.
+
+parse(hex, Advisory) -> parse_advisory(Advisory);
+parse(otp, Advisory) -> parse_otp_advisory(Advisory).
 
 parse_advisory(
     #{
@@ -253,3 +288,49 @@ parse_vulnerability(
 
 is_erlang_vuln(#{<<"package">> := #{<<"ecosystem">> := <<"erlang">>}}) -> true;
 is_erlang_vuln(_) -> false.
+
+parse_otp_advisory(
+    #{
+        ~"ghsa_id" := GhsaId,
+        ~"summary" := Summary,
+        ~"html_url" := Url,
+        ~"vulnerabilities" := Vulns
+    } = Advisory
+) ->
+    #{
+        ghsa_id => GhsaId,
+        cve_id => maps:get(~"cve_id", Advisory, null),
+        summary => Summary,
+        severity => severity(maps:get(~"severity", Advisory, null)),
+        url => Url,
+        vulnerabilities => [
+            #{
+                package => Name,
+                vulnerable_range => Range,
+                patched_versions => split_versions(
+                    maps:get(~"patched_versions", V, null)
+                )
+            }
+         || #{
+                ~"package" := #{
+                    ~"ecosystem" := ~"otp", ~"name" := Name
+                },
+                ~"vulnerable_version_range" := Range
+            } = V <- Vulns,
+            is_binary(Name),
+            is_binary(Range)
+        ]
+    }.
+
+severity(Severity) when is_binary(Severity) -> Severity;
+severity(_) -> ~"unknown".
+
+split_versions(Versions) when is_binary(Versions) ->
+    [
+        Trimmed
+     || V <- binary:split(Versions, ~",", [global]),
+        Trimmed <- [string:trim(V)],
+        Trimmed =/= <<>>
+    ];
+split_versions(_) ->
+    [].
