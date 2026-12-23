@@ -73,6 +73,18 @@ An entry list is only correct if it covers every way in. When adding one, check
 the OTP source for internal callers (`release_handler` calls `erl_tar:extract/2`,
 `ssl_crl_cache` calls httpc) and for config that starts a service with no code
 at all (`{inets, [{services, ...}]}`). Leave an advisory out rather than guess.
+Verify the entry against the fix commits, not the CVE record's module and file
+fields, which have been wrong.
+
+A weekly workflow (`.github/workflows/entry-gaps.yml`) keeps one tracking issue
+listing the erlang/otp advisories that have no entry, with their fix commits.
+To produce the same list locally:
+
+```bash
+rebar3 compile
+gh api --paginate --slurp "repos/erlang/otp/security-advisories?per_page=100" > advisories.json
+escript scripts/entry_gaps.escript advisories.json gaps.md
+```
 
 For a Hex advisory on a library, the entry points are the library's own
 modules: if nothing outside the library refers to any of them, its code cannot
