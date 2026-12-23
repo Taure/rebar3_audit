@@ -11,6 +11,22 @@ ssh_rce_is_daemon_only_test() ->
 kex_flood_is_never_ruled_out_test() ->
     ?assertEqual(none, rebar3_audit_entries:lookup(~"CVE-2025-48040")).
 
+zip_server_extraction_counts_test() ->
+    {ok, Entries, _} = rebar3_audit_entries:lookup(~"CVE-2025-4748"),
+    ?assert(lists:member({call, zip, zip_get, '_'}, Entries)),
+    ?assert(lists:member({call, zip, openzip_get, '_'}, Entries)).
+
+xmerl_internal_callers_count_test() ->
+    {ok, Entries, _} = rebar3_audit_entries:lookup(~"CVE-2026-119443"),
+    [
+        ?assert(lists:member({module, M}, Entries))
+     || M <- [xmerl_xsd, xmerl_eventp, xmerl_simple, xmerl_xlate]
+    ].
+
+diameter_sctp_counts_test() ->
+    {ok, Entries, _} = rebar3_audit_entries:lookup(~"CVE-2026-49759"),
+    ?assert(lists:member({module, diameter_sctp}, Entries)).
+
 sftpd_includes_daemon_test() ->
     {ok, Entries, _} = rebar3_audit_entries:lookup(~"CVE-2026-53422"),
     ?assert(lists:member({call, ssh, daemon, '_'}, Entries)),
