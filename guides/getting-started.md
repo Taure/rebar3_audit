@@ -82,6 +82,9 @@ rebar3 audit --format json
 
 # OpenVEX document (implies --reachability)
 rebar3 audit --format openvex
+
+# SARIF 2.1.0 for GitHub code scanning: only the findings that fail
+rebar3 audit --format sarif --output audit.sarif
 ```
 
 The JSON format outputs a single object with `vulnerabilities` (array) and
@@ -188,6 +191,42 @@ rebar3 audit --lock
 Turn it on for every run with `{rebar3_audit, [{lock, true}]}` in
 `rebar.config`. An `overrides` entry that replaces a dependency's `deps`
 is applied before the check, so a deliberate mismatch can be recorded there.
+
+### Hex policies: `--cooldown`, `--advisory-severity`, `--retired`
+
+The supply-chain policies Hex 2.5+ gives Mix, checked against `rebar.lock`
+with what the Hex registry reports for each locked release:
+
+```bash
+# Warn on releases published less than 7 days ago (also 2w, 1mo)
+rebar3 audit --cooldown 7d
+
+# In PR CI: fail on young releases the change brings in; releases already
+# in the base lock pass, as in Mix
+git show origin/main:rebar.lock > /tmp/base.lock
+rebar3 audit --cooldown 7d --base-lock /tmp/base.lock
+
+# Fail on Hex advisories at or above high, and on any retired release
+rebar3 audit --advisory-severity high --retired all
+```
+
+Or in `rebar.config`, where flags override it:
+
+```erlang
+{rebar3_audit, [
+    {cooldown, "7d"},
+    {advisory_severity, high},
+    {retired, [security, invalid]},
+    {ignore_advisories, ["CVE-2026-12345"]},
+    {ignore_retirements, ["old_pkg@1.0.0"]}
+]}.
+```
+
+Packages from a private Hex organisation are looked up in that
+organisation's repo with the credentials rebar3 uses for it; reading the
+Hex API there takes a key with `api:read` (`rebar3 hex user auth`, or
+`HEX_API_KEY`). See the README for the details and for how each policy maps
+to Hex's semantics.
 
 ### `--product`: name the product in OpenVEX
 

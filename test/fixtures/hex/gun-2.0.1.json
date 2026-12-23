@@ -1,0 +1,147 @@
+{
+ "inserted_at": "2023-04-28T12:33:07.110099Z",
+ "requirements": {
+  "cowlib": {
+   "app": "cowlib",
+   "optional": false,
+   "requirement": "2.12.1"
+  }
+ },
+ "retirement": null,
+ "security_advisories": [
+  {
+   "affected": [
+    "< 2.4.0"
+   ],
+   "aliases": [
+    "CVE-2026-43966",
+    "EEF-CVE-2026-43966"
+   ],
+   "api_url": "https://api.osv.dev/v1/vulns/GHSA-w4f7-4cxr-rv3c",
+   "cvss_rating": "medium",
+   "cvss_score": 6.3,
+   "cvss_vector": "CVSS:4.0/AV:N/AC:L/AT:P/PR:N/UI:N/VC:N/VI:N/VA:N/SC:N/SI:L/SA:N",
+   "html_url": "https://osv.dev/vulnerability/GHSA-w4f7-4cxr-rv3c",
+   "id": "GHSA-w4f7-4cxr-rv3c",
+   "modified_at": "2026-11-12T16:45:06Z",
+   "published_at": "2026-06-08T18:31:51Z",
+   "summary": "cowboy and gun affected by an HTTP Request/Response Splitting vulnerability",
+   "withdrawn_at": null
+  },
+  {
+   "affected": [
+    ">= 2.0.0 and < 2.4.0"
+   ],
+   "aliases": [
+    "CVE-2026-43974",
+    "EEF-CVE-2026-43974"
+   ],
+   "api_url": "https://api.osv.dev/v1/vulns/GHSA-2j82-37xg-f9wp",
+   "cvss_rating": "high",
+   "cvss_score": 8.7,
+   "cvss_vector": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:N/VI:N/VA:H/SC:N/SI:N/SA:N",
+   "html_url": "https://osv.dev/vulnerability/GHSA-2j82-37xg-f9wp",
+   "id": "GHSA-2j82-37xg-f9wp",
+   "modified_at": "2026-07-29T16:11:37Z",
+   "published_at": "2026-06-08T15:33:00Z",
+   "summary": "gun has an Unexpected Status Code or Return Value vulnerability",
+   "withdrawn_at": null
+  },
+  {
+   "affected": [
+    ">= 1.0.0 and < 2.4.0"
+   ],
+   "aliases": [
+    "CVE-2026-43973",
+    "EEF-CVE-2026-43973"
+   ],
+   "api_url": "https://api.osv.dev/v1/vulns/GHSA-r53j-fjj5-mv77",
+   "cvss_rating": "high",
+   "cvss_score": 8.7,
+   "cvss_vector": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:N/VI:N/VA:H/SC:N/SI:N/SA:N",
+   "html_url": "https://osv.dev/vulnerability/GHSA-r53j-fjj5-mv77",
+   "id": "GHSA-r53j-fjj5-mv77",
+   "modified_at": "2026-07-29T16:11:37Z",
+   "published_at": "2026-06-08T15:33:00Z",
+   "summary": "gun has an Uncontrolled Resource Consumption vulnerability",
+   "withdrawn_at": null
+  },
+  {
+   "affected": [
+    ">= 2.0.0 and < 2.4.0"
+   ],
+   "aliases": [
+    "CVE-2026-43972",
+    "EEF-CVE-2026-43972"
+   ],
+   "api_url": "https://api.osv.dev/v1/vulns/GHSA-36w4-95hv-5vwg",
+   "cvss_rating": "medium",
+   "cvss_score": 6.3,
+   "cvss_vector": "CVSS:4.0/AV:N/AC:L/AT:P/PR:N/UI:N/VC:N/VI:L/VA:N/SC:L/SI:L/SA:N",
+   "html_url": "https://osv.dev/vulnerability/GHSA-36w4-95hv-5vwg",
+   "id": "GHSA-36w4-95hv-5vwg",
+   "modified_at": "2026-07-29T16:11:28Z",
+   "published_at": "2026-06-08T15:32:59Z",
+   "summary": "gun_http2 has an Origin Validation Error vulnerability",
+   "withdrawn_at": null
+  },
+  {
+   "affected": [
+    ">= 1.0.0-pre.1 and < 2.4.0"
+   ],
+   "aliases": [
+    "CVE-2026-43973",
+    "GHSA-r53j-fjj5-mv77"
+   ],
+   "api_url": "https://api.osv.dev/v1/vulns/EEF-CVE-2026-43973",
+   "cvss_rating": "high",
+   "cvss_score": 8.7,
+   "cvss_vector": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:N/VI:N/VA:H/SC:N/SI:N/SA:N",
+   "html_url": "https://osv.dev/vulnerability/EEF-CVE-2026-43973",
+   "id": "EEF-CVE-2026-43973",
+   "modified_at": "2026-11-25T17:23:07Z",
+   "published_at": "2026-06-08T14:12:42Z",
+   "summary": "gun HTTP/1.1 response buffer has no size limit allowing server-controlled memory exhaustion",
+   "withdrawn_at": null
+  },
+  {
+   "affected": [
+    ">= 2.0.0-pre.2 and < 2.4.0"
+   ],
+   "aliases": [
+    "CVE-2026-43972",
+    "GHSA-36w4-95hv-5vwg"
+   ],
+   "api_url": "https://api.osv.dev/v1/vulns/EEF-CVE-2026-43972",
+   "cvss_rating": "medium",
+   "cvss_score": 6.3,
+   "cvss_vector": "CVSS:4.0/AV:N/AC:L/AT:P/PR:N/UI:N/VC:N/VI:L/VA:N/SC:L/SI:L/SA:N",
+   "html_url": "https://osv.dev/vulnerability/EEF-CVE-2026-43972",
+   "id": "EEF-CVE-2026-43972",
+   "modified_at": "2026-11-25T17:23:07Z",
+   "published_at": "2026-06-08T14:12:38Z",
+   "summary": "gun HTTP/2 PUSH_PROMISE authority not validated against connection origin allows cross-origin cookie injection",
+   "withdrawn_at": null
+  },
+  {
+   "affected": [
+    ">= 2.0.0-pre.1 and < 2.4.0"
+   ],
+   "aliases": [
+    "CVE-2026-43974",
+    "GHSA-2j82-37xg-f9wp"
+   ],
+   "api_url": "https://api.osv.dev/v1/vulns/EEF-CVE-2026-43974",
+   "cvss_rating": "high",
+   "cvss_score": 8.7,
+   "cvss_vector": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:N/VI:N/VA:H/SC:N/SI:N/SA:N",
+   "html_url": "https://osv.dev/vulnerability/EEF-CVE-2026-43974",
+   "id": "EEF-CVE-2026-43974",
+   "modified_at": "2026-12-09T09:45:03Z",
+   "published_at": "2026-06-08T14:12:36Z",
+   "summary": "gun HTTP/1.1 client accepts unsolicited 101 Switching Protocols response allowing server-driven protocol hijack and OOM",
+   "withdrawn_at": null
+  }
+ ],
+ "version": "2.0.1"
+}

@@ -17,7 +17,7 @@ inputs:
     required: false
     default: ""
   format:
-    description: "Output format: human, json or openvex"
+    description: "Output format: human, json, openvex or sarif"
     required: false
     default: human
   level:
@@ -36,8 +36,24 @@ inputs:
     description: Fail when a locked version does not satisfy a requirement declared in the dependency tree
     required: false
     default: "false"
+  cooldown:
+    description: Flag locked Hex releases younger than this (7d, 2w, 1mo); warns, or fails with base-lock
+    required: false
+    default: ""
+  base-lock:
+    description: The lock before the change; its releases pass the cooldown and the rest fail it
+    required: false
+    default: ""
+  advisory-severity:
+    description: Fail on Hex advisories at or above this severity (none, low, medium, high, critical)
+    required: false
+    default: ""
+  retired:
+    description: Fail on retired Hex releases (all, or reasons such as security,invalid)
+    required: false
+    default: ""
   output:
-    description: Write json or openvex output to this file
+    description: Write json, openvex or sarif output to this file
     required: false
     default: ""
   otp-version:
@@ -73,6 +89,10 @@ runs:
         AUDIT_OTP: ${{ inputs.otp }}
         AUDIT_REACHABILITY: ${{ inputs.reachability }}
         AUDIT_LOCK: ${{ inputs.lock }}
+        AUDIT_COOLDOWN: ${{ inputs.cooldown }}
+        AUDIT_BASE_LOCK: ${{ inputs.base-lock }}
+        AUDIT_ADVISORY_SEVERITY: ${{ inputs.advisory-severity }}
+        AUDIT_RETIRED: ${{ inputs.retired }}
         AUDIT_OUTPUT: ${{ inputs.output }}
       run: |
         args=(--token "${GITHUB_TOKEN}" --format "${AUDIT_FORMAT}" --level "${AUDIT_LEVEL}")
@@ -86,6 +106,10 @@ runs:
         [ "${AUDIT_OTP}" = "true" ] && args+=(--otp)
         [ "${AUDIT_REACHABILITY}" = "true" ] && args+=(--reachability)
         [ "${AUDIT_LOCK}" = "true" ] && args+=(--lock)
+        [ -n "${AUDIT_COOLDOWN}" ] && args+=(--cooldown "${AUDIT_COOLDOWN}")
+        [ -n "${AUDIT_BASE_LOCK}" ] && args+=(--base-lock "${AUDIT_BASE_LOCK}")
+        [ -n "${AUDIT_ADVISORY_SEVERITY}" ] && args+=(--advisory-severity "${AUDIT_ADVISORY_SEVERITY}")
+        [ -n "${AUDIT_RETIRED}" ] && args+=(--retired "${AUDIT_RETIRED}")
         [ -n "${AUDIT_OUTPUT}" ] && args+=(--output "${AUDIT_OUTPUT}")
         rebar3 audit "${args[@]}"
       shell: bash

@@ -1,0 +1,233 @@
+{
+ "inserted_at": "2024-03-14T15:33:02.593517Z",
+ "requirements": {},
+ "retirement": null,
+ "security_advisories": [
+  {
+   "affected": [
+    ">= 2.7.0 and < 2.22.0"
+   ],
+   "aliases": [
+    "CVE-2026-113431"
+   ],
+   "api_url": "https://api.osv.dev/v1/vulns/EEF-CVE-2026-113431",
+   "cvss_rating": "high",
+   "cvss_score": 8.7,
+   "cvss_vector": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:N/VI:N/VA:H/SC:N/SI:N/SA:N",
+   "html_url": "https://osv.dev/vulnerability/EEF-CVE-2026-113431",
+   "id": "EEF-CVE-2026-113431",
+   "modified_at": "2026-11-25T06:30:17Z",
+   "published_at": "2026-11-06T10:28:15Z",
+   "summary": "Unbounded decoded HTTP/2 header-list size in cowlib cow_http2_machine enables HPACK amplification memory exhaustion",
+   "withdrawn_at": null
+  },
+  {
+   "affected": [
+    ">= 2.9.0 and < 2.20.0"
+   ],
+   "aliases": [
+    "CVE-2026-43971"
+   ],
+   "api_url": "https://api.osv.dev/v1/vulns/EEF-CVE-2026-43971",
+   "cvss_rating": "medium",
+   "cvss_score": 6.3,
+   "cvss_vector": "CVSS:4.0/AV:N/AC:L/AT:P/PR:N/UI:N/VC:N/VI:L/VA:N/SC:N/SI:L/SA:N",
+   "html_url": "https://osv.dev/vulnerability/EEF-CVE-2026-43971",
+   "id": "EEF-CVE-2026-43971",
+   "modified_at": "2026-11-25T17:23:12Z",
+   "published_at": "2026-08-18T09:01:53Z",
+   "summary": "Link Header Directive Smuggling via Unescaped target/rel/Attribute Keys in cow_link:link/1",
+   "withdrawn_at": null
+  },
+  {
+   "affected": [
+    ">= 2.0.0-pre.1 and < 2.19.0"
+   ],
+   "aliases": [
+    "CVE-2026-59248"
+   ],
+   "api_url": "https://api.osv.dev/v1/vulns/EEF-CVE-2026-59248",
+   "cvss_rating": "high",
+   "cvss_score": 8.7,
+   "cvss_vector": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:N/VI:N/VA:H/SC:N/SI:N/SA:N",
+   "html_url": "https://osv.dev/vulnerability/EEF-CVE-2026-59248",
+   "id": "EEF-CVE-2026-59248",
+   "modified_at": "2026-11-26T17:23:06Z",
+   "published_at": "2026-07-28T09:54:19Z",
+   "summary": "Unbounded HPACK/QPACK prefixed-integer decoding in Cowlib causes memory-exhaustion DoS",
+   "withdrawn_at": null
+  },
+  {
+   "affected": [
+    ">= 2.9.0 and < 2.22.0"
+   ],
+   "aliases": [
+    "CVE-2026-43966",
+    "GHSA-w4f7-4cxr-rv3c"
+   ],
+   "api_url": "https://api.osv.dev/v1/vulns/EEF-CVE-2026-43966",
+   "cvss_rating": "medium",
+   "cvss_score": 6.3,
+   "cvss_vector": "CVSS:4.0/AV:N/AC:L/AT:P/PR:N/UI:N/VC:N/VI:N/VA:N/SC:N/SI:L/SA:N",
+   "html_url": "https://osv.dev/vulnerability/EEF-CVE-2026-43966",
+   "id": "EEF-CVE-2026-43966",
+   "modified_at": "2026-11-25T17:23:02Z",
+   "published_at": "2026-06-08T16:34:33Z",
+   "summary": "HTTP Response Splitting via Non-VCHAR Bytes in cow_http_struct_hd:escape_string/2",
+   "withdrawn_at": null
+  },
+  {
+   "affected": [
+    ">= 0.1.0 and < 2.16.1"
+   ],
+   "aliases": [
+    "CVE-2026-43970",
+    "EEF-CVE-2026-43970"
+   ],
+   "api_url": "https://api.osv.dev/v1/vulns/GHSA-84f2-rp86-235p",
+   "cvss_rating": "high",
+   "cvss_score": 8.2,
+   "cvss_vector": "CVSS:4.0/AV:N/AC:L/AT:P/PR:N/UI:N/VC:N/VI:N/VA:H/SC:N/SI:N/SA:N",
+   "html_url": "https://osv.dev/vulnerability/GHSA-84f2-rp86-235p",
+   "id": "GHSA-84f2-rp86-235p",
+   "modified_at": "2026-05-19T20:26:01Z",
+   "published_at": "2026-05-13T21:32:06Z",
+   "summary": "cowlib: Decompression Bomb in cow_spdy:inflate/2 Allows Memory Exhaustion via Crafted SPDY Frame",
+   "withdrawn_at": null
+  },
+  {
+   "affected": [
+    ">= 0.1.0 and < 2.16.1"
+   ],
+   "aliases": [
+    "CVE-2026-43970",
+    "GHSA-84f2-rp86-235p"
+   ],
+   "api_url": "https://api.osv.dev/v1/vulns/EEF-CVE-2026-43970",
+   "cvss_rating": "high",
+   "cvss_score": 8.2,
+   "cvss_vector": "CVSS:4.0/AV:N/AC:L/AT:P/PR:N/UI:N/VC:N/VI:N/VA:H/SC:N/SI:N/SA:N",
+   "html_url": "https://osv.dev/vulnerability/EEF-CVE-2026-43970",
+   "id": "EEF-CVE-2026-43970",
+   "modified_at": "2026-11-25T17:23:12Z",
+   "published_at": "2026-05-13T18:43:11Z",
+   "summary": "Decompression Bomb in cow_spdy:inflate/2 Allows Memory Exhaustion via Crafted SPDY Frame",
+   "withdrawn_at": null
+  },
+  {
+   "affected": [
+    ">= 0.6.0 and < 2.16.1"
+   ],
+   "aliases": [
+    "CVE-2026-7790",
+    "EEF-CVE-2026-7790"
+   ],
+   "api_url": "https://api.osv.dev/v1/vulns/GHSA-32p9-57cr-4x65",
+   "cvss_rating": "high",
+   "cvss_score": 8.7,
+   "cvss_vector": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:N/VI:N/VA:H/SC:N/SI:N/SA:N",
+   "html_url": "https://osv.dev/vulnerability/GHSA-32p9-57cr-4x65",
+   "id": "GHSA-32p9-57cr-4x65",
+   "modified_at": "2026-05-18T17:11:03Z",
+   "published_at": "2026-05-11T21:31:35Z",
+   "summary": " cowlib cow_http_te module: Uncontrolled Resource Consumption vulnerability allows Excessive Allocation",
+   "withdrawn_at": null
+  },
+  {
+   "affected": [
+    ">= 2.9.0 and <= 2.16.1"
+   ],
+   "aliases": [
+    "CVE-2026-43969",
+    "EEF-CVE-2026-43969"
+   ],
+   "api_url": "https://api.osv.dev/v1/vulns/GHSA-g2wm-735q-3f56",
+   "cvss_rating": "low",
+   "cvss_score": 2.1,
+   "cvss_vector": "CVSS:4.0/AV:L/AC:L/AT:P/PR:N/UI:N/VC:N/VI:L/VA:N/SC:N/SI:L/SA:N",
+   "html_url": "https://osv.dev/vulnerability/GHSA-g2wm-735q-3f56",
+   "id": "GHSA-g2wm-735q-3f56",
+   "modified_at": "2026-06-08T20:31:01Z",
+   "published_at": "2026-05-11T21:31:34Z",
+   "summary": "cowlib: Cookie Request Header Injection via Unvalidated Encoder in cow_cookie:cookie/1",
+   "withdrawn_at": null
+  },
+  {
+   "affected": [
+    ">= 2.6.0 and < 2.16.1"
+   ],
+   "aliases": [
+    "CVE-2026-43968",
+    "EEF-CVE-2026-43968"
+   ],
+   "api_url": "https://api.osv.dev/v1/vulns/GHSA-hv23-4qp7-8c8r",
+   "cvss_rating": "medium",
+   "cvss_score": 6.3,
+   "cvss_vector": "CVSS:4.0/AV:N/AC:L/AT:P/PR:N/UI:N/VC:N/VI:L/VA:N/SC:N/SI:L/SA:N",
+   "html_url": "https://osv.dev/vulnerability/GHSA-hv23-4qp7-8c8r",
+   "id": "GHSA-hv23-4qp7-8c8r",
+   "modified_at": "2026-06-08T20:31:01Z",
+   "published_at": "2026-05-11T21:31:34Z",
+   "summary": "ninenines cowlib: Improper Neutralization of CRLF Sequences ('CRLF Injection') vulnerability allows SSE event splitting and injection via unvalidated field values",
+   "withdrawn_at": null
+  },
+  {
+   "affected": [
+    ">= 2.5.0 and < 2.16.1"
+   ],
+   "aliases": [
+    "CVE-2026-43968",
+    "GHSA-hv23-4qp7-8c8r"
+   ],
+   "api_url": "https://api.osv.dev/v1/vulns/EEF-CVE-2026-43968",
+   "cvss_rating": "medium",
+   "cvss_score": 6.3,
+   "cvss_vector": "CVSS:4.0/AV:N/AC:L/AT:P/PR:N/UI:N/VC:N/VI:L/VA:N/SC:N/SI:L/SA:N",
+   "html_url": "https://osv.dev/vulnerability/EEF-CVE-2026-43968",
+   "id": "EEF-CVE-2026-43968",
+   "modified_at": "2026-11-25T17:23:07Z",
+   "published_at": "2026-05-11T18:06:42Z",
+   "summary": "CR Injection in SSE Encoder Enables Event Splitting via cow_sse:event/1",
+   "withdrawn_at": null
+  },
+  {
+   "affected": [
+    ">= 0.6.0 and < 2.16.1"
+   ],
+   "aliases": [
+    "CVE-2026-7790",
+    "GHSA-32p9-57cr-4x65"
+   ],
+   "api_url": "https://api.osv.dev/v1/vulns/EEF-CVE-2026-7790",
+   "cvss_rating": "high",
+   "cvss_score": 8.7,
+   "cvss_vector": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:N/VI:N/VA:H/SC:N/SI:N/SA:N",
+   "html_url": "https://osv.dev/vulnerability/EEF-CVE-2026-7790",
+   "id": "EEF-CVE-2026-7790",
+   "modified_at": "2026-11-25T17:23:09Z",
+   "published_at": "2026-05-11T18:06:41Z",
+   "summary": "Unbounded chunk-size hex digits in cowlib cause quadratic CPU and memory DoS",
+   "withdrawn_at": null
+  },
+  {
+   "affected": [
+    ">= 2.9.0 and < 2.21.0"
+   ],
+   "aliases": [
+    "CVE-2026-43969",
+    "GHSA-g2wm-735q-3f56"
+   ],
+   "api_url": "https://api.osv.dev/v1/vulns/EEF-CVE-2026-43969",
+   "cvss_rating": "low",
+   "cvss_score": 2.1,
+   "cvss_vector": "CVSS:4.0/AV:L/AC:L/AT:P/PR:N/UI:N/VC:N/VI:L/VA:N/SC:N/SI:L/SA:N",
+   "html_url": "https://osv.dev/vulnerability/EEF-CVE-2026-43969",
+   "id": "EEF-CVE-2026-43969",
+   "modified_at": "2026-11-25T17:23:06Z",
+   "published_at": "2026-05-11T18:06:40Z",
+   "summary": "Cookie Request Header Injection via Unvalidated Encoder in cow_cookie:cookie/1",
+   "withdrawn_at": null
+  }
+ ],
+ "version": "2.13.0"
+}
