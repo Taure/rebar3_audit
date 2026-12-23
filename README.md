@@ -34,6 +34,7 @@ rebar3 audit
 | `--otp-version` | | installed OTP | Audit this OTP release (e.g. `29.1.3`) instead; implies `--otp` |
 | `--reachability` | `-r` | `false` | Check whether vulnerable code is reachable; unreachable findings do not fail |
 | `--provenance` | | `false` | Verify the build provenance attestations of Hex dependencies; one that does not verify fails |
+| `--lock` | | `false` | Fail when a locked version does not satisfy a requirement declared anywhere in the dependency tree |
 | `--product` | | first app | Package URL of the product in OpenVEX output |
 | `--output` | `-o` | stdout | Write `json` or `openvex` output to a file |
 
@@ -59,7 +60,21 @@ rebar3 audit --otp --format openvex --output audit.vex.json
 
 # Check that Hex tarballs were built by their own repository's CI
 rebar3 audit --provenance
+
+# Check that every locked version satisfies every declared requirement
+rebar3 audit --lock
 ```
+
+Options that should always apply go in `rebar.config`:
+
+```erlang
+{rebar3_audit, [
+    {lock, true},
+    {provenance, [{cowboy, "ninenines/cowboy"}]}
+]}.
+```
+
+A flag on the command line wins over the same option in `rebar.config`.
 
 ### OTP applications
 
@@ -145,6 +160,36 @@ those must verify:
 
 See the [provenance guide](guides/provenance.md).
 
+### Lock consistency
+
+rebar3 does not solve version constraints. When two dependencies declare the
+same dependency, the shallowest declaration wins and the deeper one is
+ignored, with no warning. A dependency can then run against a version it
+says it cannot use:
+
+```
+===> Lock check: 1 locked version does not satisfy what the dependency tree requires.
+===>   ✗ cowlib 2.12.1 is locked, but cowboy 2.12.0 requires 2.13.0
+```
+
+With `--lock` the plugin reads what every dependency declares, from the
+`hex_metadata.config` of a Hex package (the requirements Hex resolves with)
+or else its `rebar.config`, and fails if any locked version does not satisfy
+any of them. Requirements use Hex syntax (`~> 2.13`, `>= 2.13.0 and < 3.0.0`,
+`2.13.0`); a git tag that reads as a version counts as an exact requirement,
+branches and refs are not checked.
+
+Fix it by declaring a version that satisfies every requirement at the top
+level. If the mismatch is deliberate, say so with an `overrides` entry that
+replaces, adds or deletes the dependency's `deps`; the check applies those
+first:
+
+```erlang
+{overrides, [{override, cowboy, [{deps, [{cowlib, "~> 2.12"}]}]}]}.
+```
+
+The check reads the fetched dependencies and makes no network calls.
+
 ## Example output
 
 ```
@@ -206,7 +251,7 @@ For repos where you can't modify `rebar.config`:
 - name: Audit dependencies and OTP
   env:
     GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-  run: rebar3 audit --otp --reachability
+  run: rebar3 audit --otp --reachability --lock
 ```
 
 The `GITHUB_TOKEN` increases the API rate limit from 60 to 5,000 requests/hour.
@@ -228,8 +273,10 @@ submission to watch what you shipped, `rebar3 audit` to gate the build.
 4. Filters by severity threshold (`--level`)
 5. With `--reachability`, compiles the project and rules out findings whose
    vulnerable code nothing references
-6. Reports findings and exits with code 1 if any reachable or undecided
-   finding remains
+6. With `--lock`, checks every locked version against the requirements every
+   dependency declares for it
+7. Reports findings and exits with code 1 if any reachable or undecided
+   finding, or any lock violation, remains
 
 ## Requirements
 

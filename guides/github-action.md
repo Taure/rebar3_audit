@@ -30,6 +30,7 @@ The action:
 | `level` | `low` | Minimum severity to fail: `critical`, `high`, `medium`, `low` |
 | `otp` | `false` | Also audit the OTP applications the project runs on |
 | `reachability` | `false` | Rule out findings whose vulnerable code is unreachable |
+| `lock` | `false` | Fail when a locked version does not satisfy a requirement declared in the dependency tree |
 | `output` | none | Write `json` or `openvex` output to this file |
 | `otp-version` | `29` | Erlang/OTP version to install. Use the version you ship when `otp` is on |
 | `rebar3-version` | `3` | Rebar3 version to install |

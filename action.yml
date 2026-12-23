@@ -32,6 +32,10 @@ inputs:
     description: Rule out findings whose vulnerable code is unreachable
     required: false
     default: "false"
+  lock:
+    description: Fail when a locked version does not satisfy a requirement declared in the dependency tree
+    required: false
+    default: "false"
   output:
     description: Write json or openvex output to this file
     required: false
@@ -68,6 +72,7 @@ runs:
         AUDIT_LEVEL: ${{ inputs.level }}
         AUDIT_OTP: ${{ inputs.otp }}
         AUDIT_REACHABILITY: ${{ inputs.reachability }}
+        AUDIT_LOCK: ${{ inputs.lock }}
         AUDIT_OUTPUT: ${{ inputs.output }}
       run: |
         args=(--token "${GITHUB_TOKEN}" --format "${AUDIT_FORMAT}" --level "${AUDIT_LEVEL}")
@@ -80,6 +85,7 @@ runs:
         fi
         [ "${AUDIT_OTP}" = "true" ] && args+=(--otp)
         [ "${AUDIT_REACHABILITY}" = "true" ] && args+=(--reachability)
+        [ "${AUDIT_LOCK}" = "true" ] && args+=(--lock)
         [ -n "${AUDIT_OUTPUT}" ] && args+=(--output "${AUDIT_OUTPUT}")
         rebar3 audit "${args[@]}"
       shell: bash

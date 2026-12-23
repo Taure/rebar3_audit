@@ -2,6 +2,10 @@
 
 -export([init/1, do/1, format_error/1]).
 
+-ifdef(TEST).
+-export([lock_enabled/2, json_extra/1, violations/1]).
+-endif.
+
 -define(PROVIDER, audit).
 -define(DEPS, [lock]).
 
@@ -32,6 +36,9 @@ init(State) ->
             {provenance, undefined, "provenance", {boolean, false},
                 "Verify the build provenance attestations of Hex "
                 "dependencies; an attestation that does not verify fails"},
+            {lock, undefined, "lock", boolean,
+                "Fail when a locked version does not satisfy a requirement "
+                "declared for it anywhere in the dependency tree"},
             {product, undefined, "product", string,
                 "Package URL of the product in OpenVEX output"},
             {output, $o, "output", string,
@@ -73,10 +80,21 @@ do(State) ->
                 true -> provenance(Deps, Pins, Token, State);
                 false -> none
             end,
+        Lock =
+            case lock_enabled(Args, State) of
+                true -> lock(Deps, State);
+                false -> none
+            end,
         report(
-            Vulns, length(Deps) + length(OtpApps), Format, Args, State, Prov
+            Vulns,
+            length(Deps) + length(OtpApps),
+            Format,
+            Args,
+            State,
+            #{provenance => Prov, lock => Lock}
         ),
         [] ?= invalid(Prov),
+        [] ?= violations(Lock),
         [] ?=
             [
                 V
@@ -90,9 +108,14 @@ do(State) ->
             {error, {?MODULE, Reason}};
         [#{status := invalid} | _] = Invalid ->
             {error, {?MODULE, {provenance_invalid, length(Invalid)}}};
+        [#{requirement := _} | _] = Violations ->
+            {error, {?MODULE, {lock_violations, length(Violations)}}};
         Failing when is_list(Failing) ->
             {error, {?MODULE, {vulnerabilities_found, length(Failing)}}}
     end.
+
+violations(none) -> [];
+violations({Violations, _Unchecked}) -> Violations.
 
 invalid(none) -> [];
 invalid(Findings) -> [F || #{status := invalid} = F <- Findings].
@@ -108,6 +131,20 @@ format_error({vulnerabilities_found, Count}) ->
             _ -> "vulnerabilities"
         end
     ]);
+format_error({lock_violations, Count}) ->
+    io_lib:format(
+        "~b locked ~s not satisfy what the dependency tree requires. rebar3 "
+        "takes the shallowest declaration of a dependency and ignores deeper "
+        "ones; declare a version that satisfies every requirement at the top "
+        "level, or add an override if the mismatch is deliberate.",
+        [
+            Count,
+            case Count of
+                1 -> "version does";
+                _ -> "versions do"
+            end
+        ]
+    );
 format_error({bad_pin, Entry}) ->
     io_lib:format(
         "Bad provenance pin in rebar.config: ~tp. Use {Package, \"Owner/Repo\"} or "
@@ -238,12 +275,70 @@ audit_otp(Token, IgnoreIds, {OtpApps, Release}) ->
         {ok, Vulns}
     end.
 
+lock_enabled(Args, State) ->
+    case arg(lock, Args) of
+        undefined -> proplists:get_value(lock, config(State), false) =:= true;
+        Flag -> Flag =:= true
+    end.
+
+config(State) ->
+    case rebar_state:get(State, rebar3_audit, []) of
+        Config when is_list(Config) -> Config;
+        _ -> []
+    end.
+
+lock(Locked, State) ->
+    Deps = [
+        #{
+            name => rebar_app_info:name(A),
+            vsn => text(rebar_app_info:vsn(A)),
+            dir => rebar_app_info:dir(A)
+        }
+     || A <- rebar_state:all_deps(State)
+    ],
+    Vsns = maps:merge(
+        #{N => V || #{name := N, vsn := V} <- Deps},
+        #{list_to_binary(L) => list_to_binary(V) || {L, _, V} <- Locked}
+    ),
+    Overrides = rebar_state:get(State, overrides, []),
+    Declared = lists:append(
+        [top_level(State)] ++
+            [
+                rebar3_audit_lock:override(
+                    Overrides, Name, maps:get(Name, Vsns), Ds
+                )
+             || #{name := Name} = D <- Deps,
+                {ok, Ds} <- [rebar3_audit_lock:declared(D)]
+            ]
+    ),
+    rebar3_audit_lock:check(Vsns, Declared).
+
+%% The project's own declarations: the root rebar.config and, in an
+%% umbrella, each app's.
+top_level(State) ->
+    Root = rebar_dir:root_dir(State),
+    Apps = [
+        rebar3_audit_lock:from_config(
+            rebar_app_info:name(A), text(rebar_app_info:vsn(A)), AppDeps
+        )
+     || A <- rebar_state:project_apps(State),
+        Dir <- [rebar_app_info:dir(A)],
+        filename:absname(Dir) =/= filename:absname(Root),
+        {ok, Terms} <- [file:consult(filename:join(Dir, "rebar.config"))],
+        AppDeps <- [proplists:get_value(deps, Terms, [])]
+    ],
+    lists:append([
+        rebar3_audit_lock:from_config(
+            ~"rebar.config", ~"", rebar_state:get(State, {deps, default}, [])
+        )
+        | Apps
+    ]).
+
 %% Pins in rebar.config turn the provenance check on by themselves, so a
 %% forgotten --provenance cannot switch them off.
 pins(State) ->
-    Config = rebar_state:get(State, rebar3_audit, []),
     rebar3_audit_provenance:parse_pins(
-        proplists:get_value(provenance, Config, [])
+        proplists:get_value(provenance, config(State), [])
     ).
 
 provenance(Deps, Pins, Token, State) ->
@@ -577,22 +672,97 @@ vuln_to_map(#{
         <<"url">> => Url
     }.
 
-report(Vulns, Scanned, Format, Args, State, Prov) when
-    Prov =:= none; Format =:= "openvex"
-->
-    report(Vulns, Scanned, Format, Args, State);
-report(Vulns, Scanned, "json", Args, _State, Prov) ->
+report(Vulns, Scanned, "json", Args, _State, Extra) ->
     emit(
-        json:encode(#{
-            <<"vulnerabilities">> => [vuln_to_map(V) || V <- Vulns],
-            <<"dependencies_scanned">> => Scanned,
-            <<"provenance">> => Prov
-        }),
+        json:encode(
+            maps:merge(
+                #{
+                    <<"vulnerabilities">> => [vuln_to_map(V) || V <- Vulns],
+                    <<"dependencies_scanned">> => Scanned
+                },
+                json_extra(Extra)
+            )
+        ),
         Args
     );
-report(Vulns, Scanned, Format, _Args, _State, Prov) ->
-    report(Vulns, Scanned, Format),
-    report_provenance(Prov).
+report(Vulns, Scanned, Format, Args, State, #{provenance := Prov, lock := Lock}) ->
+    report(Vulns, Scanned, Format, Args, State),
+    case Format =/= "openvex" of
+        true ->
+            [report_provenance(Prov) || Prov =/= none],
+            [report_lock(Lock) || Lock =/= none],
+            ok;
+        false ->
+            ok
+    end.
+
+json_extra(Extra) ->
+    maps:from_list(
+        [{~"provenance", P} || #{provenance := P} <- [Extra], P =/= none] ++
+            [
+                {~"lock", #{
+                    ~"violations" => V, ~"unchecked" => U
+                }}
+             || #{lock := {V, U}} <- [Extra]
+            ]
+    ).
+
+report_lock({[], Unchecked}) ->
+    rebar_api:info(
+        "Lock check: every locked version satisfies what the dependency tree "
+        "requires. ✓",
+        []
+    ),
+    report_unchecked(Unchecked);
+report_lock({Violations, Unchecked}) ->
+    rebar_api:warn(
+        "Lock check: ~b locked ~s not satisfy what the dependency tree "
+        "requires.",
+        [
+            length(Violations),
+            case length(Violations) of
+                1 -> "version does";
+                _ -> "versions do"
+            end
+        ]
+    ),
+    [
+        rebar_api:warn("  ✗ ~ts ~ts is locked, but ~ts~ts requires ~ts", [
+            Dep, Locked, By, by_vsn(Vsn), Req
+        ])
+     || #{
+            dep := Dep,
+            locked := Locked,
+            by := By,
+            by_vsn := Vsn,
+            requirement := Req
+        } <- lists:sort(Violations)
+    ],
+    report_unchecked(Unchecked).
+
+report_unchecked(Unchecked) ->
+    [
+        rebar_api:warn(
+            "  ? cannot check ~ts~ts's requirement ~ts on ~ts ~ts: ~ts", [
+                By, by_vsn(Vsn), Req, Dep, Locked, unchecked_reason(R)
+            ]
+        )
+     || #{
+            dep := Dep,
+            locked := Locked,
+            by := By,
+            by_vsn := Vsn,
+            requirement := Req,
+            reason := R
+        } <- Unchecked
+    ],
+    ok.
+
+by_vsn(~"") -> "";
+by_vsn(Vsn) -> [$\s | Vsn].
+
+unchecked_reason(bad_requirement) -> "the requirement does not parse";
+unchecked_reason(bad_version) -> "the locked version is not a semantic version".
 
 report_provenance(Findings) ->
     Verified = [F || #{status := verified} = F <- Findings],
@@ -646,14 +816,6 @@ report(Vulns, _Scanned, "openvex", Args, State) ->
         Vulns, Product, erlang:system_time(millisecond)
     ),
     emit(json:encode(Doc), Args);
-report(Vulns, Scanned, "json", Args, _State) ->
-    emit(
-        json:encode(#{
-            <<"vulnerabilities">> => [vuln_to_map(V) || V <- Vulns],
-            <<"dependencies_scanned">> => Scanned
-        }),
-        Args
-    );
 report(Vulns, Scanned, Format, _Args, _State) ->
     report(Vulns, Scanned, Format).
 

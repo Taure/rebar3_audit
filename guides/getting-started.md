@@ -169,6 +169,26 @@ apps, dependencies or config refers to the vulnerable code. Findings nothing
 can reach are reported with the reason and do not fail the audit. Anything the
 analysis cannot settle still fails it. See [Reachability and VEX](reachability.md).
 
+### `--lock`: check the lock against every requirement
+
+rebar3 takes the shallowest declaration of a dependency and ignores deeper
+ones, so `rebar.lock` can hold a version that a dependency further down
+declares it cannot use. `--lock` compares every locked version with the
+requirement each dependency declares for it and fails on any mismatch:
+
+```bash
+rebar3 audit --lock
+```
+
+```
+===> Lock check: 1 locked version does not satisfy what the dependency tree requires.
+===>   ✗ cowlib 2.12.1 is locked, but cowboy 2.12.0 requires 2.13.0
+```
+
+Turn it on for every run with `{rebar3_audit, [{lock, true}]}` in
+`rebar.config`. An `overrides` entry that replaces a dependency's `deps`
+is applied before the check, so a deliberate mismatch can be recorded there.
+
 ### `--product`: name the product in OpenVEX
 
 ```bash
