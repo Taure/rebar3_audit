@@ -137,7 +137,22 @@ and so on) against the [erlang/otp security advisories](https://github.com/erlan
 Only applications your apps and deps depend on are checked, followed through
 OTP's own `.app` files, so a project that never depends on `ssh` gets no ssh
 findings. The versions are those of the OTP running rebar3; audit on the OTP
-you ship.
+you ship, or name it with `--otp-version`.
+
+### `--otp-version`: audit the OTP you ship
+
+```bash
+rebar3 audit --otp-version 29.1.3
+```
+
+Audits the given OTP release instead of the installed one, and implies
+`--otp`. Use it when the OTP in production differs from the one running
+rebar3, such as the OTP in a Docker image. The application versions of the
+release come from erlang/otp's `otp_versions.table`, fetched once and cached;
+which applications the project depends on is still worked out from the
+installed OTP's `.app` files. The release must be exact (`29.1.3` or
+`OTP-29.1.3`). An unknown release, or a table that cannot be fetched, fails
+the audit rather than guessing.
 
 OTP patches several release tracks at once. A version counts as fixed when it
 is at or past the fix on its own track (`1.20.3.8` fixes `1.20.3.x`), or past

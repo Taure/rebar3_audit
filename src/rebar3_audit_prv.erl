@@ -23,6 +23,9 @@ init(State) ->
                 "Minimum severity to fail on: critical, high, medium, low"},
             {otp, undefined, "otp", {boolean, false},
                 "Also audit the OTP applications the project runs on"},
+            {otp_version, undefined, "otp-version", string,
+                "Audit this OTP release (e.g. 29.1.3) instead of the "
+                "installed one; implies --otp"},
             {reachability, $r, "reachability", {boolean, false},
                 "Check whether vulnerable code is reachable from the "
                 "compiled project; unreachable findings do not fail"},
@@ -48,16 +51,17 @@ do(State) ->
     Format = arg(format, Args, "human"),
     Level = parse_level(arg(level, Args, "low")),
     Deps = parse_lock(State),
-    OtpApps =
-        case arg(otp, Args, false) of
-            true -> rebar3_audit_otp:installed(app_roots(State));
-            false -> []
-        end,
     Reach =
         arg(reachability, Args, false) orelse
             Format =:= "openvex",
     maybe
-        {ok, Found} ?= fetch_failed(audit(Token, IgnoreIds, Deps, OtpApps)),
+        {ok, Otp} ?= otp(Args, State),
+        OtpApps =
+            case Otp of
+                none -> [];
+                {Apps, _Release} -> Apps
+            end,
+        {ok, Found} ?= fetch_failed(audit(Token, IgnoreIds, Deps, Otp)),
         {ok, Vulns} ?=
             case Reach of
                 true -> compile_and_assess(Found, Deps, State);
@@ -147,6 +151,26 @@ format_error({fetch_failed, {rate_limited, true, Seconds}}) ->
     io_lib:format(
         "GitHub's rate limit was reached; it resets in ~b seconds.", [Seconds]
     );
+format_error({bad_otp_version, Vsn}) ->
+    io_lib:format(
+        "--otp-version takes an OTP release such as 29.1.3, not ~ts.", [Vsn]
+    );
+format_error({unknown_otp_version, Vsn, none}) ->
+    io_lib:format(
+        "OTP ~ts is not in erlang/otp's otp_versions.table.", [Vsn]
+    );
+format_error({unknown_otp_version, Vsn, Newest}) ->
+    io_lib:format(
+        "OTP ~ts is not in erlang/otp's otp_versions.table. --otp-version "
+        "needs the exact release you ship; the newest ~ts release is ~ts.",
+        [Vsn, Vsn, Newest]
+    );
+format_error({otp_versions_unavailable, Reason}) ->
+    io_lib:format(
+        "--otp-version needs erlang/otp's otp_versions.table, and fetching "
+        "it failed: ~tp",
+        [Reason]
+    );
 format_error({fetch_failed, Reason}) ->
     io_lib:format("Failed to fetch advisories: ~p", [Reason]);
 format_error(Reason) ->
@@ -156,13 +180,39 @@ format_error(Reason) ->
 %% Internal
 %%--------------------------------------------------------------------
 
-audit(_Token, _IgnoreIds, [], []) ->
+%% `--otp-version` names a release that need not be installed, such as the
+%% one a Docker image ships, and implies `--otp`.
+otp(Args, State) ->
+    case {arg(otp_version, Args), arg(otp, Args, false)} of
+        {undefined, false} ->
+            {ok, none};
+        {undefined, true} ->
+            {ok, {
+                rebar3_audit_otp:installed(app_roots(State)),
+                rebar3_audit_otp:release()
+            }};
+        {Requested, _} ->
+            maybe
+                {ok, Vsn} ?= rebar3_audit_otp_versions:normalise(Requested),
+                rebar_api:info(
+                    "Resolving OTP ~ts from erlang/otp's otp_versions.table...",
+                    [Vsn]
+                ),
+                {ok, Release} ?= rebar3_audit_otp_versions:lookup(Vsn),
+                {ok, {
+                    rebar3_audit_otp:release_apps(app_roots(State), Release),
+                    {stock, Vsn}
+                }}
+            end
+    end.
+
+audit(_Token, _IgnoreIds, [], none) ->
     rebar_api:info("No dependencies found in lock file.", []),
     {ok, []};
-audit(Token, IgnoreIds, Deps, OtpApps) ->
+audit(Token, IgnoreIds, Deps, Otp) ->
     maybe
         {ok, HexVulns} ?= audit_hex(Token, IgnoreIds, Deps),
-        {ok, OtpVulns} ?= audit_otp(Token, IgnoreIds, OtpApps),
+        {ok, OtpVulns} ?= audit_otp(Token, IgnoreIds, Otp),
         {ok, HexVulns ++ OtpVulns}
     end.
 
@@ -175,14 +225,14 @@ audit_hex(Token, IgnoreIds, Deps) ->
         {ok, rebar3_audit_match:check(Deps, Advisories, IgnoreIds)}
     end.
 
-audit_otp(_Token, _IgnoreIds, []) ->
+audit_otp(_Token, _IgnoreIds, none) ->
     {ok, []};
-audit_otp(Token, IgnoreIds, OtpApps) ->
+audit_otp(Token, IgnoreIds, {OtpApps, Release}) ->
     rebar_api:info("Fetching OTP advisories from erlang/otp...", []),
     maybe
         {ok, Advisories} ?= rebar3_audit_advisory:fetch_otp(Token),
         {Vulns, Notes} = rebar3_audit_otp:check(
-            OtpApps, Advisories, IgnoreIds, rebar3_audit_otp:release()
+            OtpApps, Advisories, IgnoreIds, Release
         ),
         [rebar_api:info("~ts", [N]) || N <- Notes],
         {ok, Vulns}

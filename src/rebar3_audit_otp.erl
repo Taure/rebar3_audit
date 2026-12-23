@@ -1,6 +1,14 @@
 -module(rebar3_audit_otp).
 
--export([installed/1, release/0, check/4, affected/3, closure/2]).
+-export([
+    installed/1,
+    release_apps/2,
+    release_apps/3,
+    release/0,
+    check/4,
+    affected/3,
+    closure/2
+]).
 
 -type app() :: {Name :: binary(), Vsn :: binary()}.
 -type release() :: {stock, binary()} | patched.
@@ -35,16 +43,28 @@ release() ->
 %% installed OTP's .app files, plus erts.
 -spec installed([atom()]) -> [app()].
 installed(Roots) ->
-    Graph = otp_graph(),
-    Apps = closure([kernel, stdlib | Roots], Graph),
-    Erts = {~"erts", list_to_binary(erlang:system_info(version))},
-    [
-        Erts
-        | [
-            {atom_to_binary(App), list_to_binary(Vsn)}
-         || App <- Apps, {Vsn, _} <- [maps:get(App, Graph)]
-        ]
-    ].
+    select(Roots, otp_graph(), [
+        {~"erts", list_to_binary(erlang:system_info(version))}
+    ]).
+
+%% The same for an OTP release that is not installed, given its application
+%% versions. Which application depends on which is read from the installed
+%% OTP's .app files; an application it does not have counts as depending on
+%% nothing.
+-spec release_apps([atom()], [app()]) -> [app()].
+release_apps(Roots, Release) ->
+    release_apps(Roots, Release, otp_graph()).
+
+-spec release_apps([atom()], [app()], graph()) -> [app()].
+release_apps(Roots, Release, Installed) ->
+    Graph = maps:from_list([
+        {App, {binary_to_list(Vsn), deps(App, Installed)}}
+     || {Name, Vsn} <- Release, App <- existing_atom(Name)
+    ]),
+    select(Roots, maps:remove(erts, Graph), [
+        E
+     || {~"erts", _} = E <- Release
+    ]).
 
 -spec closure([atom()], graph()) -> [atom()].
 closure(Roots, Graph) ->
@@ -88,6 +108,32 @@ affected(Vsn, Range, Patched) ->
 %%--------------------------------------------------------------------
 %% Internal
 %%--------------------------------------------------------------------
+
+-spec select([atom()], graph(), [app()]) -> [app()].
+select(Roots, Graph, Erts) ->
+    Erts ++
+        [
+            {atom_to_binary(App), list_to_binary(Vsn)}
+         || App <- closure([kernel, stdlib | Roots], Graph),
+            {Vsn, _} <- [maps:get(App, Graph)]
+        ].
+
+-spec deps(atom(), graph()) -> [atom()].
+deps(App, Graph) ->
+    case Graph of
+        #{App := {_, Deps}} -> Deps;
+        #{} -> []
+    end.
+
+%% Nothing can depend on an application whose name is not already an atom,
+%% so it can be left out without minting atoms from fetched data.
+-spec existing_atom(binary()) -> [atom()].
+existing_atom(Name) ->
+    try
+        [binary_to_existing_atom(Name)]
+    catch
+        error:badarg -> []
+    end.
 
 -spec visit([atom()], graph(), #{atom() => true}) -> #{atom() => true}.
 visit([], _Graph, Seen) ->
