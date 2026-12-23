@@ -17,11 +17,7 @@ document(Vulns, Product, NowMs) ->
         ~"@id" => <<"urn:uuid:", (uuid_v7(NowMs))/binary>>,
         ~"author" => ~"rebar3_audit",
         ~"tooling" => ~"rebar3_audit",
-        ~"timestamp" => list_to_binary(
-            calendar:system_time_to_rfc3339(
-                NowMs, [{unit, millisecond}, {offset, "Z"}]
-            )
-        ),
+        ~"timestamp" => timestamp(NowMs),
         ~"version" => 1,
         ~"statements" => [statement(V, Product) || V <- Vulns]
     }.
@@ -85,3 +81,9 @@ affected(#{patched_version := Patched}) ->
 
 purl(#{ecosystem := Ecosystem, package := Package, current_version := Vsn}) ->
     <<"pkg:", Ecosystem/binary, "/", Package/binary, "@", Vsn/binary>>.
+
+timestamp(NowMs) ->
+    Opts = [{unit, millisecond}, {offset, "Z"}, {return, binary}],
+    case calendar:system_time_to_rfc3339(NowMs, Opts) of
+        Stamp when is_binary(Stamp) -> Stamp
+    end.

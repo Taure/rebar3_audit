@@ -21,7 +21,7 @@ release() ->
     ]),
     case file:read_file(File) of
         {ok, Bin} ->
-            Vsn = string:trim(Bin),
+            Vsn = trim(Bin),
             case binary:match(Vsn, ~"**") of
                 nomatch -> {stock, Vsn};
                 _ -> patched
@@ -48,7 +48,7 @@ installed(Roots) ->
 
 -spec closure([atom()], graph()) -> [atom()].
 closure(Roots, Graph) ->
-    lists:sort(sets:to_list(visit(Roots, Graph, sets:new([{version, 2}])))).
+    lists:sort(maps:keys(visit(Roots, Graph, #{}))).
 
 %% Advisories list fixes per application and per OTP release. On a stock
 %% install the two must agree; where they do not, the release is trusted and
@@ -89,57 +89,76 @@ affected(Vsn, Range, Patched) ->
 %% Internal
 %%--------------------------------------------------------------------
 
+-spec visit([atom()], graph(), #{atom() => true}) -> #{atom() => true}.
 visit([], _Graph, Seen) ->
     Seen;
 visit([App | Rest], Graph, Seen) ->
-    case {sets:is_element(App, Seen), maps:find(App, Graph)} of
+    case {is_map_key(App, Seen), maps:find(App, Graph)} of
         {false, {ok, {_Vsn, Deps}}} ->
-            visit(Deps ++ Rest, Graph, sets:add_element(App, Seen));
+            visit(Deps ++ Rest, Graph, Seen#{App => true});
         _ ->
             visit(Rest, Graph, Seen)
     end.
 
+-spec otp_graph() -> graph().
 otp_graph() ->
-    Lib = filename:join(code:root_dir(), "lib"),
+    Lib = code:lib_dir(),
     maps:from_list(
         [
             Entry
-         || Dir <- filelib:wildcard(filename:join(Lib, "*")),
-            Entry <- app_entry(Dir)
+         || Dir <- filelib:wildcard("*", Lib), Entry <- app_entry(Lib, Dir)
         ]
     ).
 
-app_entry(Dir) ->
-    Name = hd(string:split(filename:basename(Dir), "-")),
-    AppFile = filename:join([Dir, "ebin", Name ++ ".app"]),
-    case file:consult(AppFile) of
-        {ok, [{application, App, Props}]} ->
+%% OTP installs each application as lib/<name>-<vsn>.
+-spec app_entry(file:filename(), string()) -> [{atom(), {string(), [atom()]}}].
+app_entry(Lib, Dir) ->
+    {Name, Rest} = lists:splitwith(fun(C) -> C =/= $- end, Dir),
+    AppFile = filename:join([Lib, Dir, "ebin", Name ++ ".app"]),
+    case {Rest, file:consult(AppFile)} of
+        {[$- | Vsn], {ok, [{application, App, Props}]}} when
+            is_atom(App), is_list(Props)
+        ->
             Deps =
-                proplists:get_value(applications, Props, []) ++
-                    proplists:get_value(included_applications, Props, []),
-            [{App, {proplists:get_value(vsn, Props, "0"), Deps}}];
+                atoms(applications, Props) ++
+                    atoms(included_applications, Props),
+            [{App, {Vsn, Deps}}];
         _ ->
             []
+    end.
+
+atoms(Key, Props) ->
+    case proplists:get_value(Key, Props, []) of
+        L when is_list(L) -> [A || A <- L, is_atom(A)];
+        _ -> []
     end.
 
 %% An advisory lists one entry per release track, and old tracks that never
 %% got a fix carry an open range with no patched version. Judge the version
 %% against all entries for the app together, so a fix on a newer track still
 %% counts.
+-spec first_affected(binary(), binary(), [
+    rebar3_audit_advisory:otp_vulnerability()
+]) ->
+    [#{ranges := [binary()], patched := [binary()]}].
 first_affected(App, Vsn, Vulns) ->
-    Entries = [V || #{package := P} = V <- Vulns, P =:= App],
-    Ranges = [R || #{vulnerable_range := R} <- Entries],
+    Entries = [V || V <- Vulns, maps:get(package, V) =:= App],
+    Ranges = [maps:get(vulnerable_range, E) || E <- Entries],
     Patched = lists:usort(
-        [P || #{patched_versions := Ps} <- Entries, P <- Ps]
+        lists:append([maps:get(patched_versions, E) || E <- Entries])
     ),
     case lists:any(fun(R) -> affected(Vsn, R, Patched) end, Ranges) of
         true -> [#{ranges => Ranges, patched => Patched}];
         false -> []
     end.
 
+-spec release_fix(release(), rebar3_audit_advisory:otp_advisory()) ->
+    none | {fixed, [binary()]}.
 release_fix({stock, Vsn}, #{release := [_ | _] = Entries}) ->
-    Ranges = [R || #{vulnerable_range := R} <- Entries],
-    Patched = lists:usort([P || #{patched_versions := Ps} <- Entries, P <- Ps]),
+    Ranges = [maps:get(vulnerable_range, E) || E <- Entries],
+    Patched = lists:usort(
+        lists:append([maps:get(patched_versions, E) || E <- Entries])
+    ),
     case lists:any(fun(R) -> affected(Vsn, R, Patched) end, Ranges) of
         true -> none;
         false -> {fixed, Patched}
@@ -157,7 +176,7 @@ note(
             null -> Ghsa;
             _ -> Cve
         end,
-    iolist_to_binary(
+    text(
         io_lib:format(
             "~ts: ~ts ~ts is in the advisory's application range, but OTP ~ts "
             "is past its release fix (~ts). The advisory data disagrees with "
@@ -191,11 +210,18 @@ vuln(App, Vsn, Advisory, #{ranges := Ranges, patched := Patched}) ->
         url => Url
     }.
 
+-spec join([binary()], binary()) -> binary().
 join(Parts, Sep) -> iolist_to_binary(lists:join(Sep, Parts)).
+
+-spec trim(binary()) -> binary().
+trim(Bin) ->
+    case unicode:characters_to_binary(string:trim(Bin)) of
+        Trimmed when is_binary(Trimmed) -> Trimmed
+    end.
 
 in_range(V, Range) ->
     Constraints = [
-        string:trim(C)
+        trim(C)
      || C <- binary:split(Range, ~",", [global])
     ],
     lists:all(fun(C) -> satisfies(V, C) end, Constraints).
@@ -245,8 +271,14 @@ parse(Vsn) ->
     try
         {ok, [
             binary_to_integer(P)
-         || P <- binary:split(string:trim(Vsn), ~".", [global])
+         || P <- binary:split(trim(Vsn), ~".", [global])
         ]}
     catch
         error:badarg -> error
+    end.
+
+-spec text(unicode:chardata()) -> binary().
+text(Chars) ->
+    case unicode:characters_to_binary(Chars) of
+        Bin when is_binary(Bin) -> Bin
     end.

@@ -1,7 +1,5 @@
 -module(rebar3_audit_prv).
 
--behaviour(provider).
-
 -export([init/1, do/1, format_error/1]).
 
 -define(PROVIDER, audit).
@@ -44,16 +42,16 @@ do(State) ->
     {Args, _} = rebar_state:command_parsed_args(State),
     Token = resolve_token(Args),
     IgnoreIds = collect_ignores(Args),
-    Format = proplists:get_value(format, Args, "human"),
-    Level = parse_level(proplists:get_value(level, Args, "low")),
+    Format = arg(format, Args, "human"),
+    Level = parse_level(arg(level, Args, "low")),
     Deps = parse_lock(State),
     OtpApps =
-        case proplists:get_value(otp, Args, false) of
+        case arg(otp, Args, false) of
             true -> rebar3_audit_otp:installed(app_roots(State));
             false -> []
         end,
     Reach =
-        proplists:get_value(reachability, Args, false) orelse
+        arg(reachability, Args, false) orelse
             Format =:= "openvex",
     maybe
         {ok, Found} ?= fetch_failed(audit(Token, IgnoreIds, Deps, OtpApps)),
@@ -168,25 +166,30 @@ assess(Vulns, Deps, State) ->
         assess(Vulns, Deps, State, Apps, Modules)
     end.
 
+-spec all_beams([term()], #{binary() => [file:filename()]}) ->
+    {ok, #{binary() => [file:filename()]}} | {error, {not_compiled, binary()}}.
 all_beams([], Acc) ->
     {ok, Acc};
 all_beams([App | Rest], Acc) ->
     Name = rebar_app_info:name(App),
     Ebin = rebar_app_info:ebin_dir(App),
-    case filelib:wildcard(filename:join(Ebin, "*.beam")) of
+    case [path(Ebin, F) || F <- filelib:wildcard("*.beam", Ebin)] of
         [] -> {error, {not_compiled, Name}};
         Beams -> all_beams(Rest, Acc#{Name => Beams})
     end.
 
+-spec assess(
+    [map()], term(), term(), term(), #{binary() => [file:filename()]}
+) -> {ok, [map()]}.
 assess(Vulns, Deps, State, Apps, Modules) ->
     Root = rebar_dir:root_dir(State),
     Config = [
-        filename:join(Root, F)
+        path(Root, F)
      || F <-
             filelib:wildcard("config/**/*.{config,src}", Root) ++
                 filelib:wildcard("config/**/vm.args", Root) ++
                 filelib:wildcard("*.config{,.src}", Root),
-        not lists:prefix("rebar.config", filename:basename(F))
+        not lists:prefix("rebar.config", F)
     ],
     Index = rebar3_audit_reach:index(
         lists:append(maps:values(Modules)), Config
@@ -219,7 +222,7 @@ reachability(#{package := Package}, Deps, Apps, Modules, Started, Index) ->
             Name = rebar_app_info:name(App),
             Details = rebar_app_info:app_details(App),
             Mods = [
-                list_to_atom(filename:basename(B, ".beam"))
+                rebar3_audit_reach:module_name(B)
              || B <- maps:get(Name, Modules)
             ],
             case
@@ -254,7 +257,7 @@ judge(Entries, Exclude, Reason, Index) ->
         {not_reachable, Count} ->
             #{
                 verdict => not_reachable,
-                detail => iolist_to_binary(
+                detail => text(
                     io_lib:format(
                         "~ts No reference in ~b analysed modules or config.",
                         [Reason, Count]
@@ -272,6 +275,8 @@ no_data() ->
             ~"No entry-point data for this advisory, so it is not ruled out."
     }.
 
+-spec sites([rebar3_audit_reach:called()], rebar3_audit_reach:index()) ->
+    binary().
 sites(Sites, Index) ->
     {Shown, Rest} = lists:split(min(3, length(Sites)), Sites),
     Parts = [site(S, Index) || S <- Shown],
@@ -280,8 +285,10 @@ sites(Sites, Index) ->
             [] -> [];
             _ -> [io_lib:format("~b more", [length(Rest)])]
         end,
-    iolist_to_binary(["Referenced from ", lists:join(", ", Parts ++ More), "."]).
+    text(["Referenced from ", lists:join(", ", Parts ++ More), "."]).
 
+-spec site(rebar3_audit_reach:called(), rebar3_audit_reach:index()) ->
+    io_lib:chars().
 site({File, config, What}, _Index) ->
     io_lib:format("~ts (~tp)", [relative(File), What]);
 site({Mod, Line, What}, #{modules := Modules}) ->
@@ -314,12 +321,15 @@ app_roots(State) ->
          || App <- Apps,
             Details <- [rebar_app_info:app_details(App)],
             Key <- [applications, included_applications],
-            Dep <- proplists:get_value(Key, Details, [])
+            Deps <- [proplists:get_value(Key, Details, [])],
+            is_list(Deps),
+            Dep <- Deps,
+            is_atom(Dep)
         ]
     ).
 
 resolve_token(Args) ->
-    case proplists:get_value(token, Args) of
+    case arg(token, Args) of
         undefined ->
             case os:getenv("GITHUB_TOKEN") of
                 false -> undefined;
@@ -337,16 +347,18 @@ parse_lock(State) ->
     case file:consult(LockFile) of
         {ok, [[]]} ->
             [];
-        {ok, [{_Vsn, Packages}, _Hashes]} ->
+        {ok, [{_Vsn, Packages}, _Hashes]} when is_list(Packages) ->
             [
                 {binary_to_list(LocalName), pkg_name(Spec), pkg_version(Spec)}
              || {LocalName, Spec, _Level} <- Packages,
+                is_binary(LocalName),
                 is_hex(Spec)
             ];
-        {ok, [{_Vsn, Packages}]} ->
+        {ok, [{_Vsn, Packages}]} when is_list(Packages) ->
             [
                 {binary_to_list(LocalName), pkg_name(Spec), pkg_version(Spec)}
              || {LocalName, Spec, _Level} <- Packages,
+                is_binary(LocalName),
                 is_hex(Spec)
             ];
         {error, enoent} ->
@@ -402,7 +414,7 @@ vuln_to_map(#{
 
 report(Vulns, _Scanned, "openvex", Args, State) ->
     Product =
-        case proplists:get_value(product, Args) of
+        case arg(product, Args) of
             undefined -> default_product(State);
             P -> list_to_binary(P)
         end,
@@ -422,7 +434,7 @@ report(Vulns, Scanned, Format, _Args, _State) ->
     report(Vulns, Scanned, Format).
 
 emit(Json, Args) ->
-    case proplists:get_value(output, Args) of
+    case arg(output, Args) of
         undefined ->
             io:put_chars(Json),
             io:nl();
@@ -530,3 +542,22 @@ severity_label(<<"high">>) -> "🟠 HIGH    ";
 severity_label(<<"medium">>) -> "🟡 MEDIUM  ";
 severity_label(<<"low">>) -> "🟢 LOW     ";
 severity_label(_) -> "⚪ UNKNOWN ".
+
+-spec text(unicode:chardata()) -> binary().
+text(Chars) ->
+    case unicode:characters_to_binary(Chars) of
+        Bin when is_binary(Bin) -> Bin
+    end.
+
+-spec path(file:filename(), file:filename()) -> file:filename().
+path(Dir, Name) ->
+    case filename:join(Dir, Name) of
+        Path when is_list(Path) -> Path
+    end.
+
+%% rebar3 hands over parsed command-line options untyped.
+-spec arg(atom(), [term()], term()) -> dynamic().
+arg(Key, Args, Default) -> proplists:get_value(Key, Args, Default).
+
+-spec arg(atom(), [term()]) -> dynamic().
+arg(Key, Args) -> proplists:get_value(Key, Args).
