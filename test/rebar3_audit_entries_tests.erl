@@ -8,6 +8,9 @@ ssh_rce_is_daemon_only_test() ->
         rebar3_audit_entries:lookup(~"CVE-2025-32433")
     ).
 
+kex_flood_is_never_ruled_out_test() ->
+    ?assertEqual(none, rebar3_audit_entries:lookup(~"CVE-2025-48040")).
+
 sftpd_includes_daemon_test() ->
     {ok, Entries, _} = rebar3_audit_entries:lookup(~"CVE-2026-53422"),
     ?assert(lists:member({call, ssh, daemon, '_'}, Entries)),
