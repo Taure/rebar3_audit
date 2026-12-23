@@ -9,7 +9,9 @@ indexed: OTP-internal callers are part of each curated entry list.
 
 Verdicts err towards affected. A module without debug info, or a dynamic
 call that could resolve to an entry point, makes the verdict `unknown`,
-never `not_reachable`.
+never `not_reachable`. A dynamic call can only use an atom that appears as a
+value somewhere; the names in a static call such as `lists:zip/2` are not
+values and do not count.
 """.
 
 -export([index/2, scan/1, verdict/3]).
@@ -112,13 +114,13 @@ walk({attribute, _, import, {M, Fs}}, #{imports := Imports} = Acc) ->
     Acc#{imports := maps:merge(Imports, maps:from_keys(Fs, M))};
 walk({attribute, L, _Name, Value}, Acc) ->
     add_atoms(raw_atoms(Value), line(L), Acc);
-walk({call, L, {remote, _, {atom, _, M}, {atom, _, F}} = Remote, Args}, Acc0) ->
+walk({call, L, {remote, _, {atom, _, M}, {atom, _, F}}, Args}, Acc0) ->
     Acc = add_site({M, F, length(Args), line(L)}, Acc0),
-    walk_list([Remote | Args], triples(Args, L, apply_like(F), Acc));
+    walk_list(Args, triples(Args, L, apply_like(F), Acc));
 walk({call, L, {remote, _, MExpr, FExpr} = Remote, Args}, Acc0) ->
     Acc = add_dynamic({literal(MExpr), literal(FExpr), line(L)}, Acc0),
     walk_list([Remote | Args], triples(Args, L, true, Acc));
-walk({call, L, {atom, _, F} = Name, Args}, #{imports := Imports} = Acc0) ->
+walk({call, L, {atom, _, F}, Args}, #{imports := Imports} = Acc0) ->
     Acc =
         case Imports of
             #{{F, length(Args)} := M} ->
@@ -126,7 +128,7 @@ walk({call, L, {atom, _, F} = Name, Args}, #{imports := Imports} = Acc0) ->
             _ ->
                 Acc0
         end,
-    walk_list([Name | Args], triples(Args, L, apply_like(F), Acc));
+    walk_list(Args, triples(Args, L, apply_like(F), Acc));
 walk({call, L, Fun, Args}, Acc) ->
     walk_list([Fun | Args], triples(Args, L, false, Acc));
 walk({'fun', L, {function, {atom, _, M}, {atom, _, F}, {integer, _, A}}}, Acc) ->
@@ -250,6 +252,12 @@ called({call, M, F, A}, Modules, _Config) ->
 called({module, M}, Modules, Config) ->
     [{Mod, L, M} || Mod := #{atoms := #{M := L}} <- Modules] ++
         [
+            {Mod, L, M}
+         || Mod := #{sites := Sites} <- Modules,
+            {SM, _, _, L} <- Sites,
+            SM =:= M
+        ] ++
+        [
             {File, config, M}
          || File := Atoms <- Config, is_list(Atoms), lists:member(M, Atoms)
         ];
@@ -290,16 +298,36 @@ all_atoms(Modules, Config) ->
 
 %% Config files are tokenised rather than parsed so that templates such as
 %% sys.config.src, which are not valid terms until rendered, still count.
+%% Files erl_scan rejects, such as vm.args, are split into words instead:
+%% extra words can only make a verdict more cautious.
 config_atoms(File) ->
     maybe
         {ok, Bin} ?= file:read_file(File),
         Text = unicode:characters_to_list(Bin),
         true ?= is_list(Text),
-        {ok, Tokens, _} ?= erl_scan:string(Text),
-        lists:usort([A || {atom, _, A} <- Tokens])
+        case erl_scan:string(Text) of
+            {ok, Tokens, _} -> lists:usort([A || {atom, _, A} <- Tokens]);
+            _ -> words(Text)
+        end
     else
         _ -> unreadable
     end.
+
+%% Only existing atoms can equal an entry, so no new atoms are created.
+words(Text) ->
+    Separators = [C || C <- lists:seq(0, 127), not word_char(C)],
+    lists:usort([A || W <- string:lexemes(Text, Separators), A <- existing(W)]).
+
+existing(Word) ->
+    try
+        [list_to_existing_atom(Word)]
+    catch
+        error:badarg -> []
+    end.
+
+word_char(C) ->
+    (C >= $a andalso C =< $z) orelse (C >= $A andalso C =< $Z) orelse
+        (C >= $0 andalso C =< $9) orelse C =:= $_ orelse C =:= $@.
 
 join(Items) ->
     lists:join(", ", [io_lib:format("~tp", [I]) || I <- Items]).
