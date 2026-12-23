@@ -11,7 +11,7 @@ and detection methods:
 ```
 ┌─────────────────────────────────────────────────┐
 │                  Development                     │
-│  rebar3 audit --level high (pre-push)           │
+│  rebar3 audit --level high --otp (pre-push)     │
 └───────────────────────┬─────────────────────────┘
                         │
 ┌───────────────────────▼─────────────────────────┐
@@ -66,9 +66,9 @@ permissions:
 
 jobs:
   ci:
-    uses: Taure/erlang-ci/.github/workflows/ci.yml@v1
+    uses: Taure/erlang-ci/.github/workflows/ci.yml@v2.6.3
     with:
-      otp-version: '28'
+      otp-version: '29'
       enable-audit: true
       enable-sbom: true
       enable-sbom-scan: true
@@ -79,7 +79,9 @@ jobs:
 
 **rebar3_audit** queries the GitHub Advisory Database which is curated and
 Erlang-ecosystem-aware. It knows about Hex packages specifically and tracks
-advisories filed under the `erlang` ecosystem.
+advisories filed under the `erlang` ecosystem. With `--otp` it also checks the
+OTP applications you run against the erlang/otp repository advisories, which
+no other layer here sees.
 
 **SBOM + Grype** generates a CycloneDX bill of materials and scans it against
 NVD and other vulnerability feeds. Grype uses CPE matching which can catch
@@ -87,21 +89,29 @@ vulnerabilities reported against the upstream C/C++ libraries that NIFs wrap,
 not just Hex-level advisories.
 
 **Dependency Submission** feeds your dependency graph to GitHub, enabling
-Dependabot alerts. This provides continuous monitoring — when a new advisory
-is published weeks after you merged, you'll still get notified.
+Dependabot alerts. This provides continuous monitoring: when a new advisory
+is published weeks after you merged, you'll still get notified. It never
+fails a build, and it does not cover OTP.
 
 ## Handling findings
 
 ### Triage workflow
 
-1. **Check the advisory** — read the GHSA/CVE details. Is the vulnerable
-   code path actually used in your application?
-2. **Check for a fix** — if a patched version exists, upgrade. If not,
+1. **Check reachability**: run `rebar3 audit --reachability`. Findings
+   nothing can reach are reported with the reason and do not fail. See
+   [Reachability and VEX](reachability.md).
+2. **Check the advisory**: read the GHSA/CVE details for what remains. Is the
+   vulnerable code path actually used in your application?
+3. **Check for a fix**: if a patched version exists, upgrade. If not,
    evaluate the risk.
-3. **Ignore if not applicable** — use `--ignore GHSA-xxxx` for advisories
+4. **Ignore if not applicable**: use `--ignore GHSA-xxxx` for advisories
    that don't affect your usage. Document why in a comment in your CI config.
-4. **Track unpatched issues** — for vulnerabilities with no fix, create a
+5. **Track unpatched issues**: for vulnerabilities with no fix, create a
    tracking issue and set a reminder to check back.
+6. **Keep the record**: `--format openvex` writes the triage as an OpenVEX
+   document. Keep it with the release; the EU Cyber Resilience Act expects
+   manufacturers to be able to show how they handled vulnerabilities in what
+   they ship.
 
 ### Ignoring advisories safely
 
@@ -120,7 +130,7 @@ For projects where some low-severity findings are acceptable:
 ```yaml
 jobs:
   ci:
-    uses: Taure/erlang-ci/.github/workflows/ci.yml@v1
+    uses: Taure/erlang-ci/.github/workflows/ci.yml@v2.6.3
     with:
       enable-audit: true
       audit-level: 'high'      # Block high + critical
@@ -137,13 +147,18 @@ When using `--format json`, `rebar3_audit` outputs:
     {
       "ghsa_id": "GHSA-xxxx-yyyy-zzzz",
       "cve_id": "CVE-2025-1234",
+      "ecosystem": "hex",
       "package": "cowboy",
       "current_version": "2.10.0",
       "severity": "high",
       "vulnerable_range": "< 2.12.0",
       "patched_version": "2.12.0",
       "summary": "HTTP request smuggling vulnerability",
-      "url": "https://github.com/advisories/GHSA-xxxx-yyyy-zzzz"
+      "url": "https://github.com/advisories/GHSA-xxxx-yyyy-zzzz",
+      "reachability": {
+        "verdict": "not_reachable",
+        "detail": "No reference in 42 analysed modules or config."
+      }
     }
   ],
   "dependencies_scanned": 12
@@ -156,13 +171,15 @@ Fields:
 |-------|------|-------------|
 | `ghsa_id` | string | GitHub Security Advisory identifier |
 | `cve_id` | string \| null | CVE identifier (null if not assigned) |
-| `package` | string | Hex package name |
-| `current_version` | string | Version in your `rebar.lock` |
-| `severity` | string | `critical`, `high`, `medium`, or `low` |
+| `ecosystem` | string | `hex` for a dependency, `otp` for an OTP application |
+| `package` | string | Hex package or OTP application name |
+| `current_version` | string | Version in your `rebar.lock`, or the installed OTP application version |
+| `severity` | string | `critical`, `high`, `medium`, `low`, or `unknown` when the advisory has none |
 | `vulnerable_range` | string | Affected version range (e.g. `>= 1.0, < 2.0`) |
 | `patched_version` | string \| null | First safe version (null if no fix) |
 | `summary` | string | Advisory description |
 | `url` | string | Link to the full advisory |
+| `reachability` | object | Only with `--reachability`. `verdict` is `reachable`, `not_reachable`, `unknown` or `no_data`; `detail` says why |
 
 This schema is consumed by [erlang-ci](https://github.com/Taure/erlang-ci)
 to render PR summary comments.

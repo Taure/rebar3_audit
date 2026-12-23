@@ -24,9 +24,9 @@ permissions:
 
 jobs:
   ci:
-    uses: Taure/erlang-ci/.github/workflows/ci.yml@v1
+    uses: Taure/erlang-ci/.github/workflows/ci.yml@v2.6.3
     with:
-      otp-version: '28'
+      otp-version: '29'
       enable-audit: true
 ```
 
@@ -36,6 +36,10 @@ This gives you:
 - A PR comment summarizing audit results (updated on re-runs, never duplicated)
 - Configurable severity threshold via `audit-level`
 
+The erlang-ci audit job checks Hex dependencies. It does not pass `--otp` or
+`--reachability`; for those, add the step from
+[Auditing OTP and writing VEX](#auditing-otp-and-writing-vex).
+
 ### Severity threshold
 
 By default, any vulnerability fails the build. To only fail on high or
@@ -44,9 +48,9 @@ critical:
 ```yaml
 jobs:
   ci:
-    uses: Taure/erlang-ci/.github/workflows/ci.yml@v1
+    uses: Taure/erlang-ci/.github/workflows/ci.yml@v2.6.3
     with:
-      otp-version: '28'
+      otp-version: '29'
       enable-audit: true
       audit-level: 'high'
 ```
@@ -60,15 +64,15 @@ different things:
 ```yaml
 jobs:
   ci:
-    uses: Taure/erlang-ci/.github/workflows/ci.yml@v1
+    uses: Taure/erlang-ci/.github/workflows/ci.yml@v2.6.3
     with:
-      otp-version: '28'
+      otp-version: '29'
       enable-audit: true
       enable-sbom: true
       enable-sbom-scan: true
 ```
 
-Both results appear in a single PR comment — audit findings in one section,
+Both results appear in a single PR comment: audit findings in one section,
 SBOM scan findings in another.
 
 ### Full security pipeline
@@ -76,9 +80,9 @@ SBOM scan findings in another.
 ```yaml
 jobs:
   ci:
-    uses: Taure/erlang-ci/.github/workflows/ci.yml@v1
+    uses: Taure/erlang-ci/.github/workflows/ci.yml@v2.6.3
     with:
-      otp-version: '28'
+      otp-version: '29'
       enable-audit: true
       enable-sbom: true
       enable-sbom-scan: true
@@ -93,6 +97,12 @@ This gives you three layers of vulnerability detection:
 | SBOM Scan | Grype | NVD + multiple feeds | PR comment + check |
 | Dependency Submission | GitHub Dependabot | GitHub Advisory Database | Security tab alerts |
 
+Dependency submission and audit use the same database but do different jobs.
+Dependabot keeps watching the submitted lock file and alerts on advisories
+published after a merge, but never fails a build and does not cover OTP.
+`rebar3 audit` gates the build, covers OTP with `--otp`, and can rule out
+unreachable findings.
+
 ## Custom workflow setup
 
 If you're not using erlang-ci, add the audit step to your own workflow:
@@ -105,7 +115,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: erlef/setup-beam@v1
         with:
-          otp-version: '28'
+          otp-version: '29'
           rebar3-version: '3'
       - run: rebar3 compile
       - name: Audit dependencies
@@ -114,9 +124,30 @@ jobs:
         run: rebar3 audit
 ```
 
-The `GITHUB_TOKEN` is optional but recommended — without it you're limited
+The `GITHUB_TOKEN` is optional but recommended. Without it you're limited
 to 60 GitHub API requests per hour, which can cause rate limiting in busy
 CI environments.
+
+### Auditing OTP and writing VEX
+
+Run the audit on the OTP version you ship, since `--otp` checks the OTP that
+runs rebar3:
+
+```yaml
+- name: Audit dependencies and OTP
+  env:
+    GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+  run: rebar3 audit --otp --format openvex --output audit.vex.json
+- uses: actions/upload-artifact@v4
+  if: always()
+  with:
+    name: vex
+    path: audit.vex.json
+```
+
+`--format openvex` implies `--reachability`, so unreachable findings are
+recorded as `not_affected` and do not fail the job. Attach the document to the
+release it describes.
 
 ### JSON output for downstream processing
 
@@ -138,7 +169,7 @@ rebar3 fmt --check
 rebar3 xref
 rebar3 dialyzer
 rebar3 eunit
-rebar3 audit --level high  # Allow low/medium locally, catch high+ in CI
+rebar3 audit --level high --otp  # Allow low/medium locally, catch high+ in CI
 ```
 
 This catches critical issues before they reach CI while keeping the local

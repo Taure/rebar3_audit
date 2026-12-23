@@ -2,7 +2,9 @@
 
 `rebar3_audit` scans your Erlang/OTP project dependencies against the
 [GitHub Advisory Database](https://github.com/advisories) for known
-security vulnerabilities in the Hex/Erlang ecosystem.
+security vulnerabilities in the Hex/Erlang ecosystem. It can also check the
+OTP applications the project runs on, rule out findings whose vulnerable code
+is unreachable, and write the result as an OpenVEX document.
 
 ## Installation
 
@@ -10,7 +12,7 @@ Add `rebar3_audit` to your `project_plugins` in `rebar.config`:
 
 ```erlang
 {project_plugins, [
-    {rebar3_audit, "1.0.0"}
+    {rebar3_audit, "~> 0.4"}
 ]}.
 ```
 
@@ -54,7 +56,7 @@ This will:
 
 ## Options
 
-### `--level` — severity threshold
+### `--level`: severity threshold
 
 By default, all severities fail the build. Set a higher threshold to allow
 lower-severity issues to pass:
@@ -69,7 +71,7 @@ rebar3 audit --level high
 
 Severity levels (lowest to highest): `low`, `medium`, `high`, `critical`.
 
-### `--format` — output format
+### `--format`: output format
 
 ```bash
 # Human-readable output (default)
@@ -77,13 +79,27 @@ rebar3 audit --format human
 
 # JSON output for CI tooling
 rebar3 audit --format json
+
+# OpenVEX document (implies --reachability)
+rebar3 audit --format openvex
 ```
 
 The JSON format outputs a single object with `vulnerabilities` (array) and
 `dependencies_scanned` (integer). This is used by
 [erlang-ci](https://github.com/Taure/erlang-ci) to render PR summary comments.
+The schema is in the [security workflow guide](security-workflow.md).
 
-### `--ignore` — skip specific advisories
+### `--output`: write to a file
+
+```bash
+rebar3 audit --format json --output audit.json
+rebar3 audit --otp --format openvex -o audit.vex.json
+```
+
+Writes `json` or `openvex` output to the file instead of stdout. The exit code
+is the same.
+
+### `--ignore`: skip specific advisories
 
 If a vulnerability doesn't apply to your usage or you've already mitigated it:
 
@@ -94,7 +110,7 @@ rebar3 audit --ignore GHSA-xxxx-yyyy-zzzz
 rebar3 audit -i GHSA-aaaa-bbbb-cccc -i GHSA-dddd-eeee-ffff
 ```
 
-### `--token` — GitHub API token
+### `--token`: GitHub API token
 
 Without a token, you're limited to 60 API requests per hour. With a token,
 the limit increases to 5,000:
@@ -110,7 +126,7 @@ rebar3 audit
 In GitHub Actions, map the workflow's token into the step's environment:
 `env: GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}`. It is not set by default.
 
-### `--otp` — audit OTP itself
+### `--otp`: audit OTP itself
 
 ```bash
 rebar3 audit --otp
@@ -127,22 +143,45 @@ OTP patches several release tracks at once. A version counts as fixed when it
 is at or past the fix on its own track (`1.20.3.8` fixes `1.20.3.x`), or past
 every listed fix.
 
+### `--reachability`: rule out unreachable findings
+
+```bash
+rebar3 audit --otp --reachability
+```
+
+Compiles the project and checks, for each finding, whether anything in your
+apps, dependencies or config refers to the vulnerable code. Findings nothing
+can reach are reported with the reason and do not fail the audit. Anything the
+analysis cannot settle still fails it. See [Reachability and VEX](reachability.md).
+
+### `--product`: name the product in OpenVEX
+
+```bash
+rebar3 audit --format openvex --product pkg:hex/my_app@1.2.0
+```
+
+Defaults to `pkg:hex/<first app>@<vsn>`.
+
 ## Requirements
 
-- **OTP 27+** — uses `json:decode/1` from the standard library
-- **rebar.lock** — must exist (run `rebar3 lock` or `rebar3 compile` first)
-- **Network access** — fetches advisories from `api.github.com`
+- **OTP 27+**: uses `json:decode/1` from the standard library
+- **rebar.lock**: must exist (run `rebar3 lock` or `rebar3 compile` first)
+- **Network access**: fetches advisories from `api.github.com`
 
 ## How it works
 
-1. **Lock file parsing** — reads `rebar.lock` and extracts all Hex package
-   names and versions (git dependencies are skipped)
-2. **Advisory fetch** — queries the GitHub Advisory Database REST API with
-   `ecosystem=erlang`, paginating through all results
-3. **Version matching** — for each dependency, checks if its version falls
+1. **Lock file parsing**: reads `rebar.lock` and extracts all Hex package
+   names and versions (git dependencies are skipped). With `--otp`, also
+   collects the OTP applications the project depends on
+2. **Advisory fetch**: queries the GitHub Advisory Database REST API with
+   `ecosystem=erlang`, paginating through all results, and with `--otp` the
+   erlang/otp repository advisories
+3. **Version matching**: for each dependency, checks if its version falls
    within any advisory's vulnerable version range using semantic version
    comparison
-4. **Severity filtering** — compares matched vulnerability severity against
+4. **Severity filtering**: compares matched vulnerability severity against
    the configured `--level` threshold
-5. **Reporting** — outputs results in human or JSON format and exits with
-   appropriate code
+5. **Reachability**: with `--reachability`, compiles the project and rules
+   out findings whose vulnerable code nothing references
+6. **Reporting**: outputs results in human, JSON or OpenVEX format and exits
+   with code 1 if any finding still fails the audit

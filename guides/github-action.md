@@ -8,7 +8,7 @@ each project's build config.
 ## Usage
 
 ```yaml
-- uses: Taure/rebar3_audit@v1
+- uses: Taure/rebar3_audit@v0
   with:
     token: ${{ secrets.GITHUB_TOKEN }}
 ```
@@ -25,10 +25,13 @@ The action:
 | Input | Default | Description |
 |-------|---------|-------------|
 | `token` | `${{ github.token }}` | GitHub token for API access |
-| `ignore` | — | Comma-separated GHSA IDs to ignore |
-| `format` | `human` | Output format: `human` or `json` |
+| `ignore` | none | Comma-separated GHSA IDs to ignore |
+| `format` | `human` | Output format: `human`, `json` or `openvex` |
 | `level` | `low` | Minimum severity to fail: `critical`, `high`, `medium`, `low` |
-| `otp-version` | `28` | Erlang/OTP version to install |
+| `otp` | `false` | Also audit the OTP applications the project runs on |
+| `reachability` | `false` | Rule out findings whose vulnerable code is unreachable |
+| `output` | none | Write `json` or `openvex` output to this file |
+| `otp-version` | `29` | Erlang/OTP version to install. Use the version you ship when `otp` is on |
 | `rebar3-version` | `3` | Rebar3 version to install |
 
 ## Examples
@@ -48,22 +51,38 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: Taure/rebar3_audit@v1
+      - uses: Taure/rebar3_audit@v0
 ```
 
 ### Ignore known advisories
 
 ```yaml
-- uses: Taure/rebar3_audit@v1
+- uses: Taure/rebar3_audit@v0
   with:
     ignore: 'GHSA-xxxx-yyyy-zzzz,GHSA-aaaa-bbbb-cccc'
     level: 'high'
 ```
 
+### OTP and OpenVEX
+
+```yaml
+- uses: Taure/rebar3_audit@v0
+  with:
+    otp: true
+    otp-version: '29.2'
+    format: openvex
+    output: audit.vex.json
+- uses: actions/upload-artifact@v4
+  if: always()
+  with:
+    name: vex
+    path: audit.vex.json
+```
+
 ### JSON output for custom processing
 
 ```yaml
-- uses: Taure/rebar3_audit@v1
+- uses: Taure/rebar3_audit@v0
   with:
     format: 'json'
 ```

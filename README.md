@@ -1,8 +1,10 @@
 # rebar3_audit
 
-Audit rebar3 dependencies for known vulnerabilities using the [GitHub Advisory Database](https://github.com/advisories?query=ecosystem%3Aerlang).
-
-The Erlang equivalent of [`mix_audit`](https://github.com/mirego/mix_audit).
+Audit rebar3 dependencies and the OTP they run on for known vulnerabilities,
+using the [GitHub Advisory Database](https://github.com/advisories?query=ecosystem%3Aerlang)
+and the [erlang/otp security advisories](https://github.com/erlang/otp/security/advisories).
+Optionally checks whether the vulnerable code is reachable from your code and
+writes the result as an [OpenVEX](https://openvex.dev) document.
 
 ## Quick start
 
@@ -10,7 +12,7 @@ Add to your `rebar.config`:
 
 ```erlang
 {project_plugins, [
-    {rebar3_audit, "1.0.0"}
+    {rebar3_audit, "~> 0.4"}
 ]}.
 ```
 
@@ -27,7 +29,7 @@ rebar3 audit
 | `--token` | `-t` | `GITHUB_TOKEN` env | GitHub token for API access |
 | `--level` | `-l` | `low` | Minimum severity to fail on: `critical`, `high`, `medium`, `low` |
 | `--format` | `-f` | `human` | Output format: `human`, `json` or `openvex` |
-| `--ignore` | `-i` | — | GHSA ID to skip (repeat for multiple) |
+| `--ignore` | `-i` | none | GHSA ID to skip (repeat for multiple) |
 | `--otp` | | `false` | Also audit the OTP applications the project runs on |
 | `--reachability` | `-r` | `false` | Check whether vulnerable code is reachable; unreachable findings do not fail |
 | `--product` | | first app | Package URL of the product in OpenVEX output |
@@ -131,57 +133,74 @@ for the model and its limits.
 ```yaml
 jobs:
   ci:
-    uses: Taure/erlang-ci/.github/workflows/ci.yml@v1
+    uses: Taure/erlang-ci/.github/workflows/ci.yml@v2.6.3
     with:
-      otp-version: '28'
+      otp-version: '29'
       enable-audit: true
       audit-level: 'low'        # Fail on all severities (default)
 ```
 
-This gives you a PR comment with audit results, updated on re-runs.
+This gives you a PR comment with audit results, updated on re-runs. The
+erlang-ci audit job checks Hex dependencies only; add a custom step for
+`--otp` and `--reachability`.
 
 ### Standalone GitHub Action
 
 For repos where you can't modify `rebar.config`:
 
 ```yaml
-- uses: Taure/rebar3_audit@v1
+- uses: Taure/rebar3_audit@v0
   with:
     level: 'high'
+    otp: true
 ```
 
 ### Custom workflow
 
 ```yaml
-- name: Audit dependencies
+- name: Audit dependencies and OTP
   env:
     GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-  run: rebar3 audit
+  run: rebar3 audit --otp --reachability
 ```
 
 The `GITHUB_TOKEN` increases the API rate limit from 60 to 5,000 requests/hour.
 
+### Audit and dependency submission
+
+GitHub's dependency submission feeds `rebar.lock` to Dependabot, which alerts
+on new advisories long after a merge but never fails a build. It does not see
+OTP advisories, which live on the erlang/otp repository rather than in the
+global database, and it has no reachability or VEX output. Run both: dependency
+submission to watch what you shipped, `rebar3 audit` to gate the build.
+
 ## How it works
 
-1. Reads `rebar.lock` for Hex dependency names and versions
+1. Reads `rebar.lock` for Hex dependency names and versions, and with `--otp`
+   the OTP applications the project depends on
 2. Fetches advisories from the [GitHub Advisory Database REST API](https://docs.github.com/en/rest/security-advisories/global-advisories) (Erlang ecosystem), and with `--otp` the erlang/otp repository advisories
-3. Matches each dependency version against advisory vulnerable ranges
+3. Matches each version against advisory vulnerable ranges
 4. Filters by severity threshold (`--level`)
-5. Reports findings and exits with code 1 if any match
+5. With `--reachability`, compiles the project and rules out findings whose
+   vulnerable code nothing references
+6. Reports findings and exits with code 1 if any reachable or undecided
+   finding remains
 
 ## Requirements
 
 - **OTP 27+** (uses `json:decode/1`)
 - **rebar.lock** must exist (run `rebar3 compile` first)
+- **Network access** to `api.github.com`
 
 ## Documentation
 
 Full guides available via `rebar3 ex_doc`:
 
-- [Getting Started](guides/getting-started.md) — installation, options, output formats
-- [CI Integration](guides/ci-integration.md) — erlang-ci, custom workflows, pre-push hooks
-- [GitHub Action](guides/github-action.md) — standalone action for org-wide enforcement
-- [Security Workflow](guides/security-workflow.md) — layered security pipeline, triage process, JSON schema
+- [Getting Started](guides/getting-started.md): installation, options, output formats
+- [Reachability and VEX](guides/reachability.md): how findings are ruled out, OpenVEX output, limits
+- [CI Integration](guides/ci-integration.md): erlang-ci, custom workflows, pre-push hooks
+- [GitHub Action](guides/github-action.md): standalone action for org-wide enforcement
+- [Security Workflow](guides/security-workflow.md): layered pipeline, triage, JSON schema
 
 ## License
 
