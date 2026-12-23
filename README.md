@@ -200,7 +200,8 @@ and `rebar.lock` records:
 
 ```bash
 curl -sO https://repo.hex.pm/tarballs/rebar3_audit-0.5.2.tar
-gh attestation verify rebar3_audit-0.5.2.tar --repo Taure/rebar3_audit
+gh attestation verify rebar3_audit-0.5.2.tar --repo Taure/rebar3_audit \
+  --signer-workflow Taure/erlang-ci/.github/workflows/hex-provenance.yml
 ```
 
 ## Documentation
