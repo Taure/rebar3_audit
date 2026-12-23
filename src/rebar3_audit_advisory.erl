@@ -1,6 +1,6 @@
 -module(rebar3_audit_advisory).
 
--export([fetch/1, fetch_otp/1]).
+-export([fetch/1, fetch_otp/1, headers/1, ssl_opts/0]).
 
 -ifdef(TEST).
 -export([next_url/1, rate_limit/4, decide/6, parse_otp_advisory/1]).

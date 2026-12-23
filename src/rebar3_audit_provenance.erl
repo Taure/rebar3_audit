@@ -20,7 +20,11 @@ Certificate transparency (SCT) proofs in the certificate are not checked.
 
 -include_lib("public_key/include/public_key.hrl").
 
--export([verify/3, load_trusted_root/1]).
+-export([check/3, verify/3, load_trusted_root/1, trusted_root/0]).
+
+-ifdef(TEST).
+-export([published_from/1, github_repo/1, judge/3]).
+-endif.
 
 -define(BUNDLE_V03, ~"application/vnd.dev.sigstore.bundle.v0.3+json").
 -define(STATEMENT, ~"https://in-toto.io/Statement/v1").
@@ -41,7 +45,176 @@ Certificate transparency (SCT) proofs in the certificate are not checked.
     run := binary(),
     integrated_time := integer()
 }.
--export_type([expected/0, result/0]).
+-type status() :: verified | unattested | invalid | unchecked.
+-type finding() :: #{
+    package := binary(),
+    version := binary(),
+    status := status(),
+    repository := binary() | null,
+    detail := binary()
+}.
+-export_type([expected/0, result/0, finding/0]).
+
+-doc """
+Looks up and verifies the provenance of each `{Package, Version, Sha256}`,
+where Sha256 is the outer checksum from rebar.lock.
+
+The repository a package is expected to be built in is the one Hex recorded
+when the release was published with Workload Identity, else the GitHub link
+in the package metadata. Attestations are read from that repository.
+""".
+-spec check([{string(), string(), binary()}], string() | undefined, map()) ->
+    [finding()].
+check(Deps, Token, Root) ->
+    [
+        check_dep(Pkg, Vsn, string:lowercase(Sum), Token, Root)
+     || {Pkg, Vsn, Sum} <- Deps
+    ].
+
+check_dep(Pkg, Vsn, Digest, Token, Root) ->
+    Base = #{
+        package => list_to_binary(Pkg),
+        version => list_to_binary(Vsn),
+        repository => null
+    },
+    maybe
+        {ok, Release} ?=
+            get_json(hex_api(["packages/", Pkg, "/releases/", Vsn]), []),
+        {ok, Repo} ?= repository(Pkg, Release),
+        {ok, Bundles} ?= attestations(Repo, Digest, Token),
+        finding(
+            Base#{repository := Repo},
+            judge(Bundles, #{digest => Digest, repository => Repo}, Root)
+        )
+    else
+        none ->
+            Base#{
+                status => unattested,
+                detail => ~"no GitHub repository in the Hex metadata"
+            };
+        {error, Reason} ->
+            Base#{
+                status => unchecked,
+                detail => text(io_lib:format("~tp", [Reason]))
+            }
+    end.
+
+finding(F, {verified, #{signer := Signer}}) ->
+    F#{status => verified, detail => Signer};
+finding(F, unattested) ->
+    F#{status => unattested, detail => ~"no attestation for this checksum"};
+finding(F, {invalid, Reason}) ->
+    F#{status => invalid, detail => text(io_lib:format("~tp", [Reason]))}.
+
+-doc "The first bundle that verifies wins; a digest with none is unattested.".
+-spec judge([map()], expected(), map()) ->
+    {verified, result()} | unattested | {invalid, term()}.
+judge([], _, _) ->
+    unattested;
+judge(Bundles, Expected, Root) ->
+    Results = [verify(B, Expected, Root) || B <- Bundles],
+    case [R || {ok, R} <- Results] of
+        [R | _] -> {verified, R};
+        [] -> first_error(Results)
+    end.
+
+first_error([{error, E} | _]) -> {invalid, E};
+first_error([_ | Rest]) -> first_error(Rest).
+
+repository(Pkg, Release) ->
+    case published_from(Release) of
+        {ok, Repo} ->
+            {ok, Repo};
+        none ->
+            maybe
+                {ok, Package} ?= get_json(hex_api(["packages/", Pkg]), []),
+                github_repo(Package)
+            end
+    end.
+
+-doc "The repository Hex recorded a Workload Identity publish from.".
+-spec published_from(term()) -> {ok, binary()} | none.
+published_from(#{~"oidc_claims" := #{~"repository" := Repo}}) when
+    is_binary(Repo)
+->
+    {ok, Repo};
+published_from(_) ->
+    none.
+
+-doc "`Owner/Repo` from the first GitHub link in Hex package metadata.".
+-spec github_repo(term()) -> {ok, binary()} | none.
+github_repo(#{~"meta" := #{~"links" := Links}}) when is_map(Links) ->
+    Repos = [
+        <<Owner/binary, "/", Name/binary>>
+     || {_, Url} <- lists:sort(maps:to_list(Links)),
+        is_binary(Url),
+        {match, [Owner, Name]} <- [
+            re:run(
+                Url,
+                ~"^https?://(?:www\\.)?github\\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\\.git)?(?:[/#?].*)?$",
+                [{capture, all_but_first, binary}]
+            )
+        ],
+        is_binary(Owner),
+        is_binary(Name)
+    ],
+    case Repos of
+        [Repo | _] -> {ok, Repo};
+        [] -> none
+    end;
+github_repo(_) ->
+    none.
+
+attestations(Repo, Digest, Token) ->
+    Url = [
+        "https://api.github.com/repos/",
+        Repo,
+        "/attestations/sha256:",
+        Digest,
+        "?predicate_type=https%3A%2F%2Fslsa.dev%2Fprovenance%2Fv1"
+    ],
+    case get_json(Url, rebar3_audit_advisory:headers(Token)) of
+        {ok, #{~"attestations" := Atts}} when is_list(Atts) ->
+            {ok, [B || #{~"bundle" := B} <- Atts, is_map(B)]};
+        {ok, _} ->
+            {error, unexpected_attestation_response};
+        {error, {http, 404}} ->
+            {ok, []};
+        {error, _} = Error ->
+            Error
+    end.
+
+hex_api(Path) ->
+    ["https://hex.pm/api/", Path].
+
+get_json(Url, Headers) ->
+    Request = {binary_to_list(iolist_to_binary(Url)), [
+        {"User-Agent", "rebar3_audit"} | Headers
+    ]},
+    HttpOpts = [{ssl, rebar3_audit_advisory:ssl_opts()}, {timeout, 30000}],
+    case httpc:request(get, Request, HttpOpts, [{body_format, binary}]) of
+        {ok, {{_, 200, _}, _, Body}} when is_binary(Body) ->
+            {ok, json:decode(Body)};
+        {ok, {{_, Status, _}, _, _}} ->
+            {error, {http, Status}};
+        {error, _} = Error ->
+            Error
+    end.
+
+-doc "The Sigstore public-good trusted root shipped in priv/.".
+-spec trusted_root() -> {ok, map()} | {error, term()}.
+trusted_root() ->
+    case code:priv_dir(rebar3_audit) of
+        Dir when is_list(Dir) ->
+            load_trusted_root(filename:join(Dir, "sigstore_trusted_root.json"));
+        {error, _} = Error ->
+            Error
+    end.
+
+text(Chars) ->
+    case unicode:characters_to_binary(Chars) of
+        Bin when is_binary(Bin) -> Bin
+    end.
 
 -doc "Reads a Sigstore trusted root JSON file.".
 -spec load_trusted_root(file:filename_all()) -> {ok, map()} | {error, term()}.

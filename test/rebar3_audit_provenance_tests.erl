@@ -223,6 +223,62 @@ untrusted_ca_test() ->
 not_a_bundle_test() ->
     ?assertEqual({error, unsupported_bundle}, verify(#{~"mediaType" => ~"x"})).
 
+judge_none_test() ->
+    ?assertEqual(
+        unattested, rebar3_audit_provenance:judge([], expected(), root())
+    ).
+
+judge_valid_test() ->
+    ?assertMatch(
+        {verified, #{commit := _}},
+        rebar3_audit_provenance:judge([bundle()], expected(), root())
+    ).
+
+judge_any_valid_test() ->
+    Bad = #{~"mediaType" => ~"x"},
+    ?assertMatch(
+        {verified, _},
+        rebar3_audit_provenance:judge([Bad, bundle()], expected(), root())
+    ).
+
+judge_invalid_test() ->
+    Other = (expected())#{repository := ~"evil/rebar3_audit"},
+    ?assertMatch(
+        {invalid, {repository_mismatch, _}},
+        rebar3_audit_provenance:judge([bundle()], Other, root())
+    ).
+
+published_from_test() ->
+    Release = #{~"oidc_claims" => #{~"repository" => ~"Taure/rebar3_audit"}},
+    ?assertEqual(
+        {ok, ~"Taure/rebar3_audit"},
+        rebar3_audit_provenance:published_from(Release)
+    ),
+    ?assertEqual(
+        none, rebar3_audit_provenance:published_from(#{~"oidc_claims" => null})
+    ).
+
+github_repo_test() ->
+    Repo = fun(Links) ->
+        rebar3_audit_provenance:github_repo(#{~"meta" => #{~"links" => Links}})
+    end,
+    ?assertEqual(
+        {ok, ~"beam-telemetry/telemetry"},
+        Repo(#{~"GitHub" => ~"https://github.com/beam-telemetry/telemetry"})
+    ),
+    ?assertEqual(
+        {ok, ~"a/b"}, Repo(#{~"Source" => ~"https://github.com/a/b.git"})
+    ),
+    ?assertEqual(
+        {ok, ~"a/b.c"}, Repo(#{~"Source" => ~"https://www.github.com/a/b.c/"})
+    ),
+    ?assertEqual(
+        {ok, ~"a/b"}, Repo(#{~"Source" => ~"https://github.com/a/b/tree/main"})
+    ),
+    ?assertEqual(none, Repo(#{~"Docs" => ~"https://hexdocs.pm/b"})),
+    ?assertEqual(none, Repo(#{~"Evil" => ~"https://github.com.evil.io/a/b"})),
+    ?assertEqual(none, rebar3_audit_provenance:github_repo(#{~"meta" => #{}})).
+
 update_envelope(Fun, #{~"dsseEnvelope" := E} = B) ->
     B#{~"dsseEnvelope" := Fun(E)}.
 
