@@ -64,6 +64,12 @@ application such as `ssh` is not reported unless something depends on it.
 The versions checked are those of the OTP that runs rebar3, so run the audit
 on the same OTP you ship.
 
+Advisories list fixes both per application and per OTP release. On a stock
+install the plugin requires both to say affected; when they disagree it trusts
+the release and prints a note, since the application data has had typos. On an
+install patched with `otp_patch_apply` (`OTP_VERSION` ends in `**`) only the
+application data is used.
+
 ### Reachability and VEX
 
 A version match says a vulnerable package is present, not that its vulnerable

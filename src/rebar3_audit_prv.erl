@@ -146,7 +146,11 @@ audit_otp(Token, IgnoreIds, OtpApps) ->
     rebar_api:info("Fetching OTP advisories from erlang/otp...", []),
     maybe
         {ok, Advisories} ?= rebar3_audit_advisory:fetch_otp(Token),
-        {ok, rebar3_audit_otp:check(OtpApps, Advisories, IgnoreIds)}
+        {Vulns, Notes} = rebar3_audit_otp:check(
+            OtpApps, Advisories, IgnoreIds, rebar3_audit_otp:release()
+        ),
+        [rebar_api:info("~ts", [N]) || N <- Notes],
+        {ok, Vulns}
     end.
 
 %% Reachability reads beams, so compile first: stale beams would describe

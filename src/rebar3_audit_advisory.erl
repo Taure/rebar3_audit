@@ -35,7 +35,13 @@
     summary := binary(),
     severity := binary(),
     url := binary(),
-    vulnerabilities := [otp_vulnerability()]
+    vulnerabilities := [otp_vulnerability()],
+    release := [otp_release_entry()]
+}.
+
+-type otp_release_entry() :: #{
+    vulnerable_range := binary(),
+    patched_versions := [binary()]
 }.
 
 -type otp_vulnerability() :: #{
@@ -318,6 +324,19 @@ parse_otp_advisory(
                 ~"vulnerable_version_range" := Range
             } = V <- Vulns,
             is_binary(Name),
+            is_binary(Range)
+        ],
+        release => [
+            #{
+                vulnerable_range => Range,
+                patched_versions => split_versions(
+                    maps:get(~"patched_versions", V, null)
+                )
+            }
+         || #{
+                ~"package" := #{~"name" := ~"OTP"},
+                ~"vulnerable_version_range" := Range
+            } = V <- Vulns,
             is_binary(Range)
         ]
     }.
