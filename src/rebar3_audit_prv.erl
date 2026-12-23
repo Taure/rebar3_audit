@@ -26,6 +26,9 @@ init(State) ->
             {reachability, $r, "reachability", {boolean, false},
                 "Check whether vulnerable code is reachable from the "
                 "compiled project; unreachable findings do not fail"},
+            {provenance, undefined, "provenance", {boolean, false},
+                "Verify the build provenance attestations of Hex "
+                "dependencies; an attestation that does not verify fails"},
             {product, undefined, "product", string,
                 "Package URL of the product in OpenVEX output"},
             {output, $o, "output", string,
@@ -60,7 +63,15 @@ do(State) ->
                 true -> compile_and_assess(Found, Deps, State);
                 false -> {ok, Found}
             end,
-        report(Vulns, length(Deps) + length(OtpApps), Format, Args, State),
+        Prov =
+            case arg(provenance, Args, false) of
+                true -> provenance(Deps, Token, State);
+                false -> none
+            end,
+        report(
+            Vulns, length(Deps) + length(OtpApps), Format, Args, State, Prov
+        ),
+        [] ?= invalid(Prov),
         [] ?=
             [
                 V
@@ -72,9 +83,14 @@ do(State) ->
     else
         {error, Reason} ->
             {error, {?MODULE, Reason}};
+        [#{status := invalid} | _] = Invalid ->
+            {error, {?MODULE, {provenance_invalid, length(Invalid)}}};
         Failing when is_list(Failing) ->
             {error, {?MODULE, {vulnerabilities_found, length(Failing)}}}
     end.
+
+invalid(none) -> [];
+invalid(Findings) -> [F || #{status := invalid} = F <- Findings].
 
 fetch_failed({error, Reason}) -> {error, {fetch_failed, Reason}};
 fetch_failed(Ok) -> Ok.
@@ -87,6 +103,18 @@ format_error({vulnerabilities_found, Count}) ->
             _ -> "vulnerabilities"
         end
     ]);
+format_error({provenance_invalid, Count}) ->
+    io_lib:format(
+        "~b ~s a provenance attestation that does not verify. The tarball in "
+        "rebar.lock may not be the one its repository built.",
+        [
+            Count,
+            case Count of
+                1 -> "dependency has";
+                _ -> "dependencies have"
+            end
+        ]
+    );
 format_error({compile_failed, {Module, Reason}}) when is_atom(Module) ->
     io_lib:format(
         "--reachability needs a compiled project, and compiling failed: ~ts",
@@ -149,6 +177,52 @@ audit_otp(Token, IgnoreIds, OtpApps) ->
         ),
         [rebar_api:info("~ts", [N]) || N <- Notes],
         {ok, Vulns}
+    end.
+
+provenance(Deps, Token, State) ->
+    Sums = outer_checksums(State),
+    Checkable = [
+        {Pkg, Vsn, maps:get(Local, Sums)}
+     || {Local, Pkg, Vsn} <- Deps, is_map_key(Local, Sums)
+    ],
+    case length(Checkable) < length(Deps) of
+        true ->
+            rebar_api:warn(
+                "rebar.lock has no outer checksum for some packages; "
+                "run rebar3 upgrade to record them.",
+                []
+            );
+        false ->
+            ok
+    end,
+    rebar_api:info("Verifying provenance of ~b Hex dependencies...", [
+        length(Checkable)
+    ]),
+    case rebar3_audit_provenance:trusted_root() of
+        {ok, Root} ->
+            rebar3_audit_provenance:check(Checkable, Token, Root);
+        {error, Reason} ->
+            rebar_api:abort("Cannot read the Sigstore trusted root: ~tp", [
+                Reason
+            ])
+    end.
+
+%% The outer checksum is the sha256 of the tarball, the digest an
+%% attestation names.
+outer_checksums(State) ->
+    LockFile = filename:join(rebar_dir:root_dir(State), "rebar.lock"),
+    case file:consult(LockFile) of
+        {ok, [_, Hashes]} when is_list(Hashes) ->
+            maps:from_list([
+                {binary_to_list(Name), Sum}
+             || {pkg_hash_ext, Sums} <- Hashes,
+                is_list(Sums),
+                {Name, Sum} <- Sums,
+                is_binary(Name),
+                is_binary(Sum)
+            ]);
+        _ ->
+            #{}
     end.
 
 %% Reachability reads beams, so compile first: stale beams would describe
@@ -411,6 +485,64 @@ vuln_to_map(#{
         <<"summary">> => Summary,
         <<"url">> => Url
     }.
+
+report(Vulns, Scanned, Format, Args, State, Prov) when
+    Prov =:= none; Format =:= "openvex"
+->
+    report(Vulns, Scanned, Format, Args, State);
+report(Vulns, Scanned, "json", Args, _State, Prov) ->
+    emit(
+        json:encode(#{
+            <<"vulnerabilities">> => [vuln_to_map(V) || V <- Vulns],
+            <<"dependencies_scanned">> => Scanned,
+            <<"provenance">> => Prov
+        }),
+        Args
+    );
+report(Vulns, Scanned, Format, _Args, _State, Prov) ->
+    report(Vulns, Scanned, Format),
+    report_provenance(Prov).
+
+report_provenance(Findings) ->
+    Verified = [F || #{status := verified} = F <- Findings],
+    rebar_api:info("Provenance: ~b of ~b Hex dependencies verified.", [
+        length(Verified), length(Findings)
+    ]),
+    [
+        rebar_api:info("  ✓ ~ts ~ts built in ~ts~ts by ~ts", [
+            P, V, R, source_note(Source), D
+        ])
+     || #{
+            package := P,
+            version := V,
+            repository := R,
+            repository_source := Source,
+            detail := D
+        } <- Verified
+    ],
+    [
+        rebar_api:warn("  ✗ ~ts ~ts does not verify: ~ts", [P, V, D])
+     || #{status := invalid, package := P, version := V, detail := D} <-
+            Findings
+    ],
+    [
+        rebar_api:warn("  ? ~ts ~ts could not be checked: ~ts", [P, V, D])
+     || #{status := unchecked, package := P, version := V, detail := D} <-
+            Findings
+    ],
+    case [P || #{status := unattested, package := P} <- Findings] of
+        [] ->
+            ok;
+        Unattested ->
+            rebar_api:info("  No attestation: ~ts", [
+                lists:join(", ", Unattested)
+            ])
+    end.
+
+%% Hex records the repository of a Workload Identity publish; a package
+%% link is whatever the maintainer typed.
+source_note(package_link) -> " (named by the package's links)";
+source_note(_) -> "".
 
 report(Vulns, _Scanned, "openvex", Args, State) ->
     Product =

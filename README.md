@@ -32,6 +32,7 @@ rebar3 audit
 | `--ignore` | `-i` | none | GHSA ID to skip (repeat for multiple) |
 | `--otp` | | `false` | Also audit the OTP applications the project runs on |
 | `--reachability` | `-r` | `false` | Check whether vulnerable code is reachable; unreachable findings do not fail |
+| `--provenance` | | `false` | Verify the build provenance attestations of Hex dependencies; one that does not verify fails |
 | `--product` | | first app | Package URL of the product in OpenVEX output |
 | `--output` | `-o` | stdout | Write `json` or `openvex` output to a file |
 
@@ -51,6 +52,9 @@ rebar3 audit --otp
 # Rule out findings your code cannot reach, and write an OpenVEX document
 rebar3 audit --otp --reachability
 rebar3 audit --otp --format openvex --output audit.vex.json
+
+# Check that Hex tarballs were built by their own repository's CI
+rebar3 audit --provenance
 ```
 
 ### OTP applications
@@ -99,6 +103,25 @@ reach an entry point, advisories with no entry-point data) still fails it.
 document, the format the EU Cyber Resilience Act's vulnerability handling
 expects tools to exchange. See the [reachability guide](guides/reachability.md)
 for the model and its limits.
+
+### Provenance
+
+A Hex package can carry a [build provenance attestation](https://slsa.dev/provenance)
+that ties its tarball to the repository and CI run that built it. With
+`--provenance` the plugin looks up, for every Hex dependency, the attestations
+for the sha256 that `rebar.lock` records, and verifies them in Erlang against
+the Sigstore trusted root: transparency log entry, certificate chain, signature,
+subject digest and source repository.
+
+```
+===> Provenance: 1 of 2 Hex dependencies verified.
+===>   ✓ rebar3_audit 0.5.2 built in Taure/rebar3_audit by https://github.com/Taure/erlang-ci/.github/workflows/hex-provenance.yml@refs/tags/v2.9.0
+===>   No attestation: telemetry
+```
+
+A dependency without an attestation is listed and does not fail the audit; few
+packages have one yet. An attestation that exists and does not verify fails it.
+See the [provenance guide](guides/provenance.md).
 
 ## Example output
 
@@ -190,7 +213,7 @@ submission to watch what you shipped, `rebar3 audit` to gate the build.
 
 - **OTP 27+** (uses `json:decode/1`)
 - **rebar.lock** must exist (run `rebar3 compile` first)
-- **Network access** to `api.github.com`
+- **Network access** to `api.github.com`, and to `hex.pm` with `--provenance`
 
 ## Verifying a release
 
@@ -210,6 +233,7 @@ Full guides available via `rebar3 ex_doc`:
 
 - [Getting Started](guides/getting-started.md): installation, options, output formats
 - [Reachability and VEX](guides/reachability.md): how findings are ruled out, OpenVEX output, limits
+- [Provenance](guides/provenance.md): verifying Hex tarballs against build attestations
 - [CI Integration](guides/ci-integration.md): erlang-ci, custom workflows, pre-push hooks
 - [GitHub Action](guides/github-action.md): standalone action for org-wide enforcement
 - [Security Workflow](guides/security-workflow.md): layered pipeline, triage, JSON schema
