@@ -198,7 +198,7 @@ lock_entries_test() ->
             {"cowlib", "cowlib", "2.12.1"},
             {"jose_local", "jose", "1.11.10"}
         ]},
-        rebar3_audit_prv:lock_entries("test/fixtures/sarif/rebar.lock")
+        rebar3_audit_prv:lock_entries("test/fixtures/sarif/sample.lock")
     ),
     ?assertEqual(
         {error, enoent},
@@ -219,7 +219,7 @@ base_lock_test() ->
             {~"cowlib", ~"2.12.1"},
             {~"jose", ~"1.11.10"}
         ]},
-        rebar3_audit_prv:base_lock("test/fixtures/sarif/rebar.lock")
+        rebar3_audit_prv:base_lock("test/fixtures/sarif/sample.lock")
     ),
     ?assertEqual(
         {error, {base_lock, "nope.lock", enoent}},

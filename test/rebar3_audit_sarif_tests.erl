@@ -2,7 +2,7 @@
 
 -include_lib("eunit/include/eunit.hrl").
 
--define(LOCK, "test/fixtures/sarif/rebar.lock").
+-define(LOCK, "test/fixtures/sarif/sample.lock").
 
 lines() ->
     {ok, Text} = file:read_file(?LOCK),
