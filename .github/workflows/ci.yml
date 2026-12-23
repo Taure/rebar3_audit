@@ -11,9 +11,10 @@ permissions:
 
 jobs:
   ci:
-    uses: Taure/erlang-ci/.github/workflows/ci.yml@v2.5.1
+    uses: Taure/erlang-ci/.github/workflows/ci.yml@v2.8.0
     with:
       enable-summary: true
+      enable-elp-eqwalize: true
       enable-sbom-scan: true
       enable-sbom: true
       enable-coverage: true
