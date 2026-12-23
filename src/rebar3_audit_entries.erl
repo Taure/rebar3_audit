@@ -103,13 +103,23 @@ entries() ->
         },
         {
             [~"CVE-2026-48858"],
-            [{module, ftp}, {module, ftpc}, {config, inets, services}],
-            ~"Only the FTP client runs the vulnerable code."
+            [
+                {module, ftp},
+                {module, ftpc},
+                {module, ct_ftp},
+                {config, inets, services}
+            ],
+            <<
+                "Only the FTP client runs the vulnerable code. Within OTP, "
+                "common_test's ct_ftp uses it."
+            >>
         },
         {
             [~"CVE-2026-21620"],
             [
                 {module, tftp},
+                {module, tftpd},
+                {module, tftpc},
                 {config, inets, services},
                 {config, tftp, services}
             ],
@@ -122,31 +132,52 @@ entries() ->
         },
         {
             [~"CVE-2025-4748", ~"CVE-2026-47078"],
-            [{call, zip, unzip, '_'}, {call, zip, extract, '_'}],
-            ~"Only zip:unzip/1,2 and zip:extract/1,2 run the vulnerable code."
+            [
+                {call, zip, unzip, '_'},
+                {call, zip, extract, '_'},
+                {call, zip, zip_get, '_'},
+                {call, zip, openzip_get, '_'}
+            ],
+            <<
+                "Only extracting from an archive runs the vulnerable code: "
+                "zip:unzip/1,2, zip:extract/1,2, zip:zip_get/1,2 and "
+                "zip:openzip_get/1,2."
+            >>
         },
         {
             [~"CVE-2026-96596"],
             [
                 {call, erl_tar, extract, '_'},
-                {call, release_handler, unpack_release, '_'}
+                {call, release_handler, unpack_release, '_'},
+                {module, ct_release_test}
             ],
             <<
                 "Only erl_tar:extract/1,2 runs the vulnerable code. Within OTP, "
-                "release_handler:unpack_release/1 calls it."
+                "release_handler:unpack_release/1 and common_test's "
+                "ct_release_test call it."
             >>
         },
         {
             [~"CVE-2026-119443"],
-            [{module, xmerl_scan}, {module, edoc}],
+            [
+                {module, xmerl_scan},
+                {module, xmerl_xsd},
+                {module, xmerl_eventp},
+                {module, xmerl_simple},
+                {module, xmerl_xlate},
+                {module, edoc}
+            ],
             <<
-                "Only xmerl_scan runs the vulnerable code. Within OTP, edoc "
-                "calls it."
+                "Only xmerl_scan runs the vulnerable code. Within OTP, edoc, "
+                "xmerl_xsd, xmerl_eventp, xmerl_simple and xmerl_xlate call it."
             >>
         },
         {
             [~"CVE-2026-49759"],
-            [{module, gen_sctp}],
-            ~"Only SCTP sockets run the vulnerable driver code."
+            [{module, gen_sctp}, {module, diameter_sctp}],
+            <<
+                "Only SCTP sockets run the vulnerable driver code. Within OTP, "
+                "diameter's SCTP transport opens them."
+            >>
         }
     ].
