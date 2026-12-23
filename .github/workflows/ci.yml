@@ -60,6 +60,19 @@ jobs:
       otp-version: '28'
       rebar3-version: '3.28.0'
 
+  hex-provenance:
+    needs: [release, hex-publish]
+    if: needs.release.outputs.released == 'true'
+    uses: Taure/erlang-ci/.github/workflows/hex-provenance.yml@v2.9.0
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    with:
+      tag: ${{ needs.release.outputs.tag }}
+      otp-version: '28'
+      rebar3-version: '3.28.0'
+
   update-major-tag:
     name: Update floating major tag
     needs: release
