@@ -11,7 +11,8 @@ reason; each result points at the package's line in `rebar.lock`. Findings
 that do not fail the audit (ignored, below `--level`, unreachable) are left
 out, so code scanning closes their alerts. Lock, cooldown, provenance and
 lookup failures, which Hex does not report in SARIF, use AUDIT0001 to
-AUDIT0004.
+AUDIT0004. A cooldown finding is an `error` when a base lock enforces it
+and a `warning` otherwise.
 """.
 
 -export([encode/3, lock_lines/1]).
@@ -26,7 +27,7 @@ AUDIT0004.
     }}
     | {retired, binary(), binary(), #{reason := binary(), message := binary()}}
     | {cooldown, binary(), binary(), #{
-        published := binary(), eligible := binary()
+        published := binary(), eligible := binary(), enforced => boolean()
     }}
     | {lock, binary(), binary(), #{
         by := binary(), by_vsn := binary(), requirement := binary()
@@ -160,7 +161,7 @@ own_rule(cooldown) ->
         ~"AUDIT0002",
         ~"ReleaseCooldown",
         ~"Locked Hex release is younger than the cooldown",
-        ~"warning",
+        ~"error",
         ~"Lock an older release, or wait until the release leaves the cooldown."
     };
 own_rule(provenance) ->
@@ -238,6 +239,7 @@ result({Kind, Pkg, Vsn, Detail} = F, Index, Lock, Lines) ->
 
 result_level({advisory, _, _, #{severity := S}}) -> level(S);
 result_level({retired, _, _, #{reason := R}}) -> retired_level(R);
+result_level({cooldown, _, _, #{enforced := false}}) -> ~"warning";
 result_level({Kind, _, _, _}) -> element(4, own_rule(Kind)).
 
 fingerprint({advisory, _, _, #{id := Id}}) -> [":", Id];

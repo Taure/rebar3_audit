@@ -18,6 +18,11 @@
 
 -define(PROVIDER, audit).
 -define(DEPS, [lock]).
+-define(BASE_HINT,
+    "Cooldown findings only warn without a base lock; in PR CI pass "
+    "--base-lock with the lock of the base branch (git show "
+    "origin/$GITHUB_BASE_REF:rebar.lock) to enforce it."
+).
 
 init(State) ->
     Provider = providers:create([
@@ -50,10 +55,11 @@ init(State) ->
                 "Fail when a locked version does not satisfy a requirement "
                 "declared for it anywhere in the dependency tree"},
             {cooldown, undefined, "cooldown", string,
-                "Fail on locked Hex releases younger than this, e.g. 7d, 2w, "
-                "1mo"},
+                "Flag locked Hex releases younger than this, e.g. 7d, 2w, "
+                "1mo; warns, or fails with --base-lock"},
             {base_lock, undefined, "base-lock", string,
-                "The lock before the change; its releases pass the cooldown"},
+                "The lock before the change; its releases pass the cooldown "
+                "and the rest fail it"},
             {advisory_severity, undefined, "advisory-severity", string,
                 "Fail on Hex advisories at or above this severity: none, "
                 "low, medium, high, critical"},
@@ -108,7 +114,7 @@ do(State) ->
                 true -> lock(Deps, State);
                 false -> none
             end,
-        Policy = hex_policy(PolicyConf, Deps),
+        Policy = hex_policy(PolicyConf, Deps, State),
         Failing = [
             V
          || #{severity := S} = V <- Vulns,
@@ -148,7 +154,7 @@ do(State) ->
     end.
 
 policy_failures(none) -> [];
-policy_failures({Active, _Ignored}) -> Active.
+policy_failures({Active, _Warnings, _Ignored}) -> Active.
 
 violations(none) -> [];
 violations({Violations, _Unchecked}) -> Violations.
@@ -673,14 +679,37 @@ policy_config(Args, State) ->
             end
     end.
 
-hex_policy(none, _Deps) ->
+hex_policy(none, _Deps, _State) ->
     none;
-hex_policy({Policy, Base}, Deps) ->
+hex_policy({Policy, Base}, Deps, State) ->
     Locked = [{list_to_binary(P), list_to_binary(V)} || {_, P, V} <- Deps],
-    rebar_api:info("Checking ~b Hex dependencies against hex.pm...", [
-        length(Locked)
-    ]),
-    rebar3_audit_hex:run(Locked, Base, Policy, erlang:system_time(second)).
+    rebar_api:info(
+        "Checking ~b Hex dependencies against their registries...", [
+            length(Locked)
+        ]
+    ),
+    Now = erlang:system_time(second),
+    rebar3_audit_hex:run(Locked, Base, Policy, Now, hex_repos(State, Now)).
+
+%% rebar3 drops the repo when it writes rebar.lock, but keeps the config of
+%% the repo each package resolved from in the package's source.
+hex_repos(State, Now) ->
+    Sources = [rebar_app_info:source(A) || A <- rebar_state:all_deps(State)],
+    case [{N, C} || {pkg, N, _, _, _, C} <- Sources, is_binary(N)] of
+        [] ->
+            #{};
+        Pkgs ->
+            OAuth = oauth(State),
+            #{N => rebar3_audit_hex:repo(C, OAuth, Now) || {N, C} <- Pkgs}
+    end.
+
+oauth(State) ->
+    try rebar_hex_repos:auth_config(State) of
+        #{~"$oauth" := Tokens} -> Tokens;
+        _ -> none
+    catch
+        _:_ -> none
+    end.
 
 base_lock(undefined) ->
     {ok, none};
@@ -804,7 +833,7 @@ report(Vulns, Scanned, Format, Args, State, Extra) ->
             ok
     end.
 
-%% Only what fails the audit goes into SARIF, so code scanning closes the
+%% Only what fails or warns goes into SARIF, so code scanning closes the
 %% alerts of anything fixed, ignored or ruled out.
 sarif(Extra) ->
     Failing = maps:get(failing, Extra, []),
@@ -844,8 +873,9 @@ sarif(Extra) ->
         ] ++
         [
             {K, maps:get(P, Pkgs, P), V, D}
-         || #{policy := {Active, _}} <- [Extra],
-            #{kind := K, package := P, version := V, detail := D} <- Active,
+         || #{policy := {Active, Warnings, _}} <- [Extra],
+            #{kind := K, package := P, version := V, detail := D} <-
+                Active ++ Warnings,
             not seen(K, maps:get(P, Pkgs, P), D, Seen)
         ].
 
@@ -903,10 +933,11 @@ collect(Port, Acc) ->
         error
     end.
 
-report_policy({[], Ignored}) ->
+report_policy({[], Warnings, Ignored}) ->
     rebar_api:info("Hex policy: no failing findings. ✓", []),
+    report_warnings(Warnings),
     report_ignored(Ignored);
-report_policy({Active, Ignored}) ->
+report_policy({Active, Warnings, Ignored}) ->
     rebar_api:warn("Hex policy: ~b ~s.", [
         length(Active),
         case length(Active) of
@@ -915,7 +946,15 @@ report_policy({Active, Ignored}) ->
         end
     ]),
     [rebar_api:warn("  ✗ ~ts", [policy_line(F)]) || F <- Active],
+    report_warnings(Warnings),
     report_ignored(Ignored).
+
+report_warnings([]) ->
+    ok;
+report_warnings(Warnings) ->
+    [rebar_api:warn("  ! ~ts", [policy_line(F)]) || F <- Warnings],
+    rebar_api:warn("  ~ts", [?BASE_HINT]),
+    ok.
 
 report_ignored(Ignored) ->
     [rebar_api:info("  Ignored: ~ts", [policy_line(F)]) || F <- Ignored],
@@ -946,8 +985,10 @@ json_extra(Extra) ->
              || #{lock := {V, U}} <- [Extra]
             ] ++
             [
-                {~"policy", #{~"findings" => A, ~"ignored" => I}}
-             || #{policy := {A, I}} <- [Extra]
+                {~"policy", #{
+                    ~"findings" => A, ~"warnings" => W, ~"ignored" => I
+                }}
+             || #{policy := {A, W, I}} <- [Extra]
             ]
     ).
 

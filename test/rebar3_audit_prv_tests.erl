@@ -115,6 +115,14 @@ sarif_test() ->
                     detail => #{}
                 }
             ],
+            [
+                #{
+                    kind => cooldown,
+                    package => ~"other",
+                    version => ~"1.0.0",
+                    detail => #{enforced => false}
+                }
+            ],
             [hex_advisory(~"cowlib", ~"EEF-CVE-3", [])]
         }
     },
@@ -126,7 +134,8 @@ sarif_test() ->
             {lock, ~"cowlib", ~"2.12.1"},
             {advisory, ~"cowlib_local", ~"EEF-CVE-2"},
             {advisory, ~"other", ~"EEF-CVE-1"},
-            {cooldown, ~"cowlib_local", ~"2.12.1"}
+            {cooldown, ~"cowlib_local", ~"2.12.1"},
+            {cooldown, ~"other", ~"1.0.0"}
         ],
         [
             case F of
@@ -219,13 +228,17 @@ base_lock_test() ->
 
 policy_failures_test() ->
     ?assertEqual([], rebar3_audit_prv:policy_failures(none)),
-    ?assertEqual([a], rebar3_audit_prv:policy_failures({[a], [b]})).
+    ?assertEqual([a], rebar3_audit_prv:policy_failures({[a], [w], [b]})).
 
 json_extra_policy_test() ->
     ?assertEqual(
-        #{~"policy" => #{~"findings" => [a], ~"ignored" => [b]}},
+        #{
+            ~"policy" => #{
+                ~"findings" => [a], ~"warnings" => [w], ~"ignored" => [b]
+            }
+        },
         rebar3_audit_prv:json_extra(#{
-            provenance => none, lock => none, policy => {[a], [b]}
+            provenance => none, lock => none, policy => {[a], [w], [b]}
         })
     ).
 

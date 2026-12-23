@@ -202,10 +202,17 @@ own_rules_test() ->
                 by => ~"cowboy", by_vsn => ~"2.12.0", requirement => ~"2.13.0"
             }},
             {cooldown, ~"cowboy", ~"2.12.0", #{
-                published => ~"2026-12-20T00:00:00Z", eligible => ~"2026-12-27"
+                published => ~"2026-12-20T00:00:00Z",
+                eligible => ~"2026-12-27",
+                enforced => true
             }},
             {provenance, ~"jose", ~"1.11.10", ~"bad signature"},
-            {unaudited, ~"private", ~"1.0.0", ~"not in the registry"}
+            {unaudited, ~"private", ~"1.0.0", ~"not in the registry"},
+            {cooldown, ~"ranch", ~"2.2.0", #{
+                published => ~"2026-12-20T00:00:00Z",
+                eligible => ~"2026-12-27",
+                enforced => false
+            }}
         ]
     ),
     ?assertEqual(
@@ -213,10 +220,14 @@ own_rules_test() ->
         [Id || #{~"id" := Id} <- Rules]
     ),
     ?assertEqual(
-        [~"error", ~"warning", ~"error", ~"error"],
+        [~"error", ~"error", ~"error", ~"error"],
+        [L || #{~"defaultConfiguration" := #{~"level" := L}} <- Rules]
+    ),
+    ?assertEqual(
+        [~"error", ~"error", ~"error", ~"error", ~"warning"],
         [L || #{~"level" := L} <- Results]
     ),
-    [Lock, Cool, Prov, Unaudited] = Results,
+    [Lock, Cool, Prov, Unaudited, _] = Results,
     ?assertMatch(
         #{
             ~"message" := #{

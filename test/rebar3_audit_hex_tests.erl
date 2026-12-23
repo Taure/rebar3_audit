@@ -3,6 +3,7 @@
 -include_lib("eunit/include/eunit.hrl").
 
 -define(DAY, 86400).
+-define(KEY, ~"fixture-api-key-0001").
 
 fixture(Name) ->
     {ok, Bin} = file:read_file(filename:join("test/fixtures/hex", Name)),
@@ -207,7 +208,7 @@ advisory_threshold_test() ->
     R = {ok, fixture("cowlib-2.13.0.json")},
     Locked = [{~"cowlib", ~"2.13.0", R}],
     Eval = fun(T) ->
-        {Active, []} = rebar3_audit_hex:evaluate(
+        {Active, [], []} = rebar3_audit_hex:evaluate(
             Locked, none, policy(#{advisory_severity => T}), t0()
         ),
         length(Active)
@@ -229,7 +230,7 @@ unknown_severity_fails_test() ->
     R = (release(t0() - 100 * ?DAY))#{
         ~"security_advisories" => [#{~"id" => ~"X-1", ~"cvss_rating" => null}]
     },
-    {Active, []} = rebar3_audit_hex:evaluate(
+    {Active, [], []} = rebar3_audit_hex:evaluate(
         [{~"p", ~"1.0.0", {ok, R}}],
         none,
         policy(#{advisory_severity => 4}),
@@ -245,7 +246,7 @@ ignore_advisory_by_alias_test() ->
         advisory_severity => 3,
         ignore_advisories => [~"ghsa-2j82-37xg-f9wp", ~"cve-2026-43973"]
     }),
-    {Active, Ignored} = rebar3_audit_hex:evaluate(
+    {Active, [], Ignored} = rebar3_audit_hex:evaluate(
         [{~"gun", ~"2.0.1", R}], none, P, t0()
     ),
     ?assertEqual([], Active),
@@ -271,31 +272,33 @@ retired_test() ->
                     }
                 }
             ],
+            [],
             []
         },
         Run(#{retired => all})
     ),
-    ?assertMatch({[_], []}, Run(#{retired => [~"invalid"]})),
-    ?assertEqual({[], []}, Run(#{retired => [~"security"]})),
+    ?assertMatch({[_], [], []}, Run(#{retired => [~"invalid"]})),
+    ?assertEqual({[], [], []}, Run(#{retired => [~"security"]})),
     ?assertMatch(
-        {[], [_]}, Run(#{retired => all, ignore_retirements => [~"cowlib"]})
+        {[], [], [_]},
+        Run(#{retired => all, ignore_retirements => [~"cowlib"]})
     ),
     ?assertMatch(
-        {[], [_]},
+        {[], [], [_]},
         Run(#{retired => all, ignore_retirements => [~"cowlib@2.7.1"]})
     ),
     ?assertMatch(
-        {[_], []},
+        {[_], [], []},
         Run(#{retired => all, ignore_retirements => [~"cowlib@2.7.2"]})
     ),
-    ?assertEqual({[], []}, Run(#{})).
+    ?assertEqual({[], [], []}, Run(#{})).
 
 cooldown_test() ->
     Fresh = {ok, release(t0() - 2 * ?DAY)},
     Old = {ok, release(t0() - 8 * ?DAY)},
     Unknown = {ok, maps:remove(~"inserted_at", release(0))},
     P = policy(#{cooldown => 7 * ?DAY}),
-    {Active, []} = rebar3_audit_hex:evaluate(
+    {[], Warnings, []} = rebar3_audit_hex:evaluate(
         [
             {~"a", ~"1.0.0", Fresh},
             {~"b", ~"1.0.0", Old},
@@ -312,14 +315,15 @@ cooldown_test() ->
                 package := ~"a",
                 detail := #{
                     published := ~"2026-12-21T00:00:00Z",
-                    eligible := ~"2026-12-28"
+                    eligible := ~"2026-12-28",
+                    enforced := false
                 }
             }
         ],
-        Active
+        Warnings
     ),
     ?assertEqual(
-        {[], []},
+        {[], [], []},
         rebar3_audit_hex:evaluate(
             [{~"a", ~"1.0.0", Fresh}], none, policy(#{}), t0()
         )
@@ -329,7 +333,7 @@ cooldown_boundary_test() ->
     P = policy(#{cooldown => 7 * ?DAY}),
     Exact = {ok, release(t0() - 7 * ?DAY)},
     ?assertEqual(
-        {[], []},
+        {[], [], []},
         rebar3_audit_hex:evaluate([{~"a", ~"1.0.0", Exact}], none, P, t0())
     ).
 
@@ -338,11 +342,11 @@ base_lock_same_version_test() ->
     P = policy(#{cooldown => 7 * ?DAY}),
     Base = [{~"a", ~"1.0.0", Fresh}],
     ?assertEqual(
-        {[], []},
+        {[], [], []},
         rebar3_audit_hex:evaluate([{~"a", ~"1.0.0", Fresh}], Base, P, t0())
     ),
     ?assertMatch(
-        {[#{kind := cooldown}], []},
+        {[#{kind := cooldown, detail := #{enforced := true}}], [], []},
         rebar3_audit_hex:evaluate(
             [{~"a", ~"1.1.0", Fresh}],
             [{~"a", ~"1.0.0", {ok, release(t0() - 90 * ?DAY)}}],
@@ -370,7 +374,7 @@ base_lock_advisory_bypass_test() ->
         {~"parent", ~"1.0.0", {ok, Vulnerable}},
         {~"child", ~"1.4.0", {ok, release(t0() - 90 * ?DAY)}}
     ],
-    {Active, []} = rebar3_audit_hex:evaluate(
+    {Active, [], []} = rebar3_audit_hex:evaluate(
         Locked, Base, policy(#{cooldown => 7 * ?DAY}), t0()
     ),
     ?assertEqual([~"other"], [P || #{package := P} <- Active]).
@@ -381,7 +385,7 @@ base_lock_retired_no_bypass_test() ->
     Retired = (release(t0() - 90 * ?DAY))#{
         ~"retirement" => #{~"reason" => ~"security", ~"message" => ~"x"}
     },
-    {Active, []} = rebar3_audit_hex:evaluate(
+    {Active, [], []} = rebar3_audit_hex:evaluate(
         [{~"a", ~"2.0.0", {ok, release(t0() - ?DAY)}}],
         [{~"a", ~"1.0.0", {ok, Retired}}],
         policy(#{cooldown => 7 * ?DAY}),
@@ -390,7 +394,7 @@ base_lock_retired_no_bypass_test() ->
     ?assertMatch([#{kind := cooldown}], Active).
 
 unaudited_test() ->
-    {Active, []} = rebar3_audit_hex:evaluate(
+    {Active, [], []} = rebar3_audit_hex:evaluate(
         [
             {~"a", ~"1.0.0", {error, {http, 404}}},
             {~"b", ~"1.0.0", {error, timeout}}
@@ -399,23 +403,176 @@ unaudited_test() ->
         policy(#{retired => all}),
         t0()
     ),
-    ?assertEqual(
+    ?assertMatch(
         [
             #{
-                kind => unaudited,
-                package => ~"a",
-                version => ~"1.0.0",
-                detail => ~"the locked version is not in the hex.pm registry"
+                kind := unaudited,
+                package := ~"a",
+                version := ~"1.0.0",
+                detail :=
+                    <<"the locked version is not in the hex.pm registry; ",
+                        _/binary>>
             },
             #{
-                kind => unaudited,
-                package => ~"b",
-                version => ~"1.0.0",
-                detail => ~"hex.pm lookup failed: timeout"
+                kind := unaudited,
+                package := ~"b",
+                version := ~"1.0.0",
+                detail := ~"hex.pm lookup failed: timeout"
             }
         ],
         Active
     ).
+
+unaudited_private_test() ->
+    Detail = fun(Reason) ->
+        {[#{detail := D}], [], []} = rebar3_audit_hex:evaluate(
+            [{~"a", ~"1.0.0", {error, Reason}}],
+            none,
+            policy(#{retired => all}),
+            t0()
+        ),
+        D
+    end,
+    ?assertMatch(
+        <<"no Hex API credentials for the private repo hexpm:acme; set ",
+            "HEX_API_KEY", _/binary>>,
+        Detail({repo, ~"hexpm:acme", no_credentials})
+    ),
+    ?assertMatch(
+        <<"hexpm:acme refused the credentials (HTTP 403); ", _/binary>>,
+        Detail({repo, ~"hexpm:acme", {http, 403}})
+    ),
+    ?assertEqual(
+        ~"the locked version is not in the hexpm:acme registry",
+        Detail({repo, ~"hexpm:acme", {http, 404}})
+    ),
+    ?assertMatch(
+        <<"the Hex repo local has no api_url", _/binary>>,
+        Detail({repo, ~"local", no_api_url})
+    ),
+    ?assertMatch(
+        <<"refusing to send the credentials for local over plain HTTP",
+            _/binary>>,
+        Detail({repo, ~"local", insecure})
+    ),
+    ?assertEqual(
+        ~"hexpm:acme lookup failed: timeout",
+        Detail({repo, ~"hexpm:acme", timeout})
+    ).
+
+repo_test() ->
+    #{
+        public := Public,
+        org := Org,
+        org_repo_key := OrgRepoKey,
+        self_hosted := Self,
+        plain_http := Plain
+    } = repos(),
+    ?assertEqual(hexpm, rebar3_audit_hex:repo(Public, none, t0())),
+    ?assertEqual(hexpm, rebar3_audit_hex:repo(not_a_map, none, t0())),
+    ?assertEqual(
+        #{
+            name => ~"hexpm:acme",
+            url => ~"https://hex.pm/api",
+            org => ~"acme",
+            key => ?KEY
+        },
+        rebar3_audit_hex:repo(Org, none, t0())
+    ),
+    ?assertMatch(
+        #{name := ~"hexpm:acme", key := none},
+        rebar3_audit_hex:repo(OrgRepoKey, none, t0())
+    ),
+    ?assertEqual(
+        #{
+            name => ~"local",
+            url => ~"https://hex.example.com/api",
+            org => none,
+            key => none
+        },
+        rebar3_audit_hex:repo(Self, none, t0())
+    ),
+    ?assertMatch(
+        #{name := ~"plain", url := ~"http://hex.example.com/api", key := ?KEY},
+        rebar3_audit_hex:repo(Plain, none, t0())
+    ).
+
+repo_oauth_test() ->
+    #{org_repo_key := OrgRepoKey, self_hosted := Self} = repos(),
+    Valid = #{access_token => ~"tok", expires_at => t0() + 60},
+    Expired = #{access_token => ~"tok", expires_at => t0() - 60},
+    ?assertMatch(
+        #{key := ~"Bearer tok"},
+        rebar3_audit_hex:repo(OrgRepoKey, Valid, t0())
+    ),
+    ?assertMatch(
+        #{key := none}, rebar3_audit_hex:repo(OrgRepoKey, Expired, t0())
+    ),
+    ?assertMatch(#{key := none}, rebar3_audit_hex:repo(Self, Valid, t0())),
+    ?assertMatch(
+        #{key := none},
+        rebar3_audit_hex:repo(
+            OrgRepoKey#{api_url => ~"https://hex.example.com/api"}, Valid, t0()
+        )
+    ).
+
+request_test() ->
+    #{org := Org, self_hosted := Self, plain_http := Plain} = repos(),
+    Repo = fun(C) -> rebar3_audit_hex:repo(C, none, t0()) end,
+    ?assertEqual(
+        {ok, ~"https://hex.pm/api/packages/cowlib/releases/2.13.0", []},
+        rebar3_audit_hex:request(~"cowlib", ~"2.13.0", hexpm)
+    ),
+    ?assertEqual(
+        {ok, ~"https://hex.pm/api/repos/acme/packages/billing/releases/1.0.0", [
+                {"authorization", binary_to_list(?KEY)}
+            ]},
+        rebar3_audit_hex:request(~"billing", ~"1.0.0", Repo(Org))
+    ),
+    ?assertEqual(
+        {ok, ~"https://hex.example.com/api/packages/billing/releases/1.0.0",
+            []},
+        rebar3_audit_hex:request(~"billing", ~"1.0.0", Repo(Self))
+    ),
+    ?assertEqual(
+        {error, {repo, ~"plain", insecure}},
+        rebar3_audit_hex:request(~"billing", ~"1.0.0", Repo(Plain))
+    ),
+    ?assertEqual(
+        {error, {repo, ~"local", no_api_url}},
+        rebar3_audit_hex:request(
+            ~"billing", ~"1.0.0", Repo(maps:remove(api_url, Self))
+        )
+    ).
+
+%% A private package without credentials fails closed before any request,
+%% and the key never reaches a finding.
+run_private_test() ->
+    #{org_repo_key := OrgRepoKey, plain_http := Plain} = repos(),
+    Repos = #{
+        ~"billing" => rebar3_audit_hex:repo(OrgRepoKey, none, t0()),
+        ~"ledger" => rebar3_audit_hex:repo(Plain, none, t0())
+    },
+    {Active, [], []} = rebar3_audit_hex:run(
+        [{~"billing", ~"1.0.0"}, {~"ledger", ~"2.0.0"}],
+        none,
+        policy(#{retired => all}),
+        t0(),
+        Repos
+    ),
+    ?assertMatch(
+        [
+            #{kind := unaudited, package := ~"billing"},
+            #{kind := unaudited, package := ~"ledger"}
+        ],
+        Active
+    ),
+    Text = iolist_to_binary(io_lib:format("~tp", [Active])),
+    ?assertEqual(nomatch, binary:match(Text, ?KEY)).
+
+repos() ->
+    {ok, [Repos]} = file:consult("test/fixtures/hex/repos.config"),
+    Repos.
 
 eligible_on_test() ->
     ?assertEqual(~"2026-12-30", rebar3_audit_hex:eligible_on(t0(), 7 * ?DAY)).
