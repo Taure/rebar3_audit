@@ -20,11 +20,18 @@ init(State) ->
             {token, $t, "token", string,
                 "GitHub token for API access (or set GITHUB_TOKEN)"},
             {format, $f, "format", {string, "human"},
-                "Output format: human, json"},
+                "Output format: human, json, openvex"},
             {level, $l, "level", {string, "low"},
                 "Minimum severity to fail on: critical, high, medium, low"},
             {otp, undefined, "otp", {boolean, false},
-                "Also audit the OTP applications the project runs on"}
+                "Also audit the OTP applications the project runs on"},
+            {reachability, $r, "reachability", {boolean, false},
+                "Check whether vulnerable code is reachable from the "
+                "compiled project; unreachable findings do not fail"},
+            {product, undefined, "product", string,
+                "Package URL of the product in OpenVEX output"},
+            {output, $o, "output", string,
+                "Write json or openvex output to this file instead of stdout"}
         ]},
         {short_desc, "Audit dependencies for known vulnerabilities"},
         {desc,
@@ -45,23 +52,34 @@ do(State) ->
             true -> rebar3_audit_otp:installed(app_roots(State));
             false -> []
         end,
-    case audit(Token, IgnoreIds, Deps, OtpApps) of
-        {ok, Vulns} ->
-            report(Vulns, length(Deps) + length(OtpApps), Format),
-            Failing = [
+    Reach =
+        proplists:get_value(reachability, Args, false) orelse
+            Format =:= "openvex",
+    maybe
+        {ok, Found} ?= fetch_failed(audit(Token, IgnoreIds, Deps, OtpApps)),
+        {ok, Vulns} ?=
+            case Reach of
+                true -> compile_and_assess(Found, Deps, State);
+                false -> {ok, Found}
+            end,
+        report(Vulns, length(Deps) + length(OtpApps), Format, Args, State),
+        [] ?=
+            [
                 V
              || #{severity := S} = V <- Vulns,
-                severity_rank(S) >= Level
+                severity_rank(S) >= Level,
+                not is_unreachable(V)
             ],
-            case Failing of
-                [] ->
-                    {ok, State};
-                _ ->
-                    {error, {?MODULE, {vulnerabilities_found, length(Failing)}}}
-            end;
+        {ok, State}
+    else
         {error, Reason} ->
-            {error, {?MODULE, {fetch_failed, Reason}}}
+            {error, {?MODULE, Reason}};
+        Failing when is_list(Failing) ->
+            {error, {?MODULE, {vulnerabilities_found, length(Failing)}}}
     end.
+
+fetch_failed({error, Reason}) -> {error, {fetch_failed, Reason}};
+fetch_failed(Ok) -> Ok.
 
 format_error({vulnerabilities_found, Count}) ->
     io_lib:format("Found ~b known ~s", [
@@ -71,6 +89,21 @@ format_error({vulnerabilities_found, Count}) ->
             _ -> "vulnerabilities"
         end
     ]);
+format_error({compile_failed, {Module, Reason}}) when is_atom(Module) ->
+    io_lib:format(
+        "--reachability needs a compiled project, and compiling failed: ~ts",
+        [Module:format_error(Reason)]
+    );
+format_error({compile_failed, Reason}) ->
+    io_lib:format(
+        "--reachability needs a compiled project, and compiling failed: ~tp",
+        [Reason]
+    );
+format_error({not_compiled, App}) ->
+    io_lib:format(
+        "--reachability reads compiled beams, but ~ts has none.",
+        [App]
+    );
 format_error({fetch_failed, {rate_limited, false, _Seconds}}) ->
     "GitHub's rate limit was reached. Without a token GitHub allows 60 requests "
     "an hour per IP address, and CI runners share addresses. Set GITHUB_TOKEN "
@@ -115,6 +148,158 @@ audit_otp(Token, IgnoreIds, OtpApps) ->
         {ok, Advisories} ?= rebar3_audit_advisory:fetch_otp(Token),
         {ok, rebar3_audit_otp:check(OtpApps, Advisories, IgnoreIds)}
     end.
+
+%% Reachability reads beams, so compile first: stale beams would describe
+%% code that no longer exists.
+compile_and_assess(Vulns, Deps, State0) ->
+    case rebar_core:do([{default, compile}], State0) of
+        {ok, State} -> assess(Vulns, Deps, State);
+        {error, Reason} -> {error, {compile_failed, Reason}}
+    end.
+
+assess(Vulns, Deps, State) ->
+    Apps = rebar_state:project_apps(State) ++ rebar_state:all_deps(State),
+    maybe
+        {ok, Modules} ?= all_beams(Apps, #{}),
+        assess(Vulns, Deps, State, Apps, Modules)
+    end.
+
+all_beams([], Acc) ->
+    {ok, Acc};
+all_beams([App | Rest], Acc) ->
+    Name = rebar_app_info:name(App),
+    Ebin = rebar_app_info:ebin_dir(App),
+    case filelib:wildcard(filename:join(Ebin, "*.beam")) of
+        [] -> {error, {not_compiled, Name}};
+        Beams -> all_beams(Rest, Acc#{Name => Beams})
+    end.
+
+assess(Vulns, Deps, State, Apps, Modules) ->
+    Root = rebar_dir:root_dir(State),
+    Config = [
+        filename:join(Root, F)
+     || F <-
+            filelib:wildcard("config/**/*.{config,src}", Root) ++
+                filelib:wildcard("*.config{,.src}", Root),
+        not lists:prefix("rebar.config", filename:basename(F))
+    ],
+    Index = rebar3_audit_reach:index(
+        lists:append(maps:values(Modules)), Config
+    ),
+    Started = sets:from_list(app_roots(State), [{version, 2}]),
+    {ok, [
+        V#{reachability => reachability(V, Deps, Apps, Modules, Started, Index)}
+     || V <- Vulns
+    ]}.
+
+reachability(
+    #{ecosystem := ~"otp", cve_id := Cve},
+    _Deps,
+    _Apps,
+    _Modules,
+    _Started,
+    Index
+) ->
+    case rebar3_audit_entries:lookup(Cve) of
+        {ok, Entries, Reason} -> judge(Entries, [], Reason, Index);
+        none -> no_data()
+    end;
+reachability(#{package := Package}, Deps, Apps, Modules, Started, Index) ->
+    Local = [
+        list_to_binary(L)
+     || {L, P, _} <- Deps, list_to_binary(P) =:= Package
+    ],
+    case [A || A <- Apps, lists:member(rebar_app_info:name(A), Local)] of
+        [App] ->
+            Name = rebar_app_info:name(App),
+            Details = rebar_app_info:app_details(App),
+            Mods = [
+                list_to_atom(filename:basename(B, ".beam"))
+             || B <- maps:get(Name, Modules)
+            ],
+            case
+                proplists:is_defined(mod, Details) andalso
+                    sets:is_element(binary_to_atom(Name), Started)
+            of
+                true ->
+                    #{
+                        verdict => no_data,
+                        detail =>
+                            <<Name/binary,
+                                " is an application started at boot, so its "
+                                "code runs without being called.">>
+                    };
+                false ->
+                    judge(
+                        [{module, M} || M <- Mods],
+                        Mods,
+                        <<"Only reachable through the modules of ", Name/binary,
+                            ".">>,
+                        Index
+                    )
+            end;
+        _ ->
+            no_data()
+    end.
+
+judge(Entries, Exclude, Reason, Index) ->
+    case rebar3_audit_reach:verdict(Entries, Exclude, Index) of
+        {called, Sites} ->
+            #{verdict => reachable, detail => sites(Sites, Index)};
+        {not_reachable, Count} ->
+            #{
+                verdict => not_reachable,
+                detail => iolist_to_binary(
+                    io_lib:format(
+                        "~ts No reference in ~b analysed modules or config.",
+                        [Reason, Count]
+                    )
+                )
+            };
+        {unknown, Why} ->
+            #{verdict => unknown, detail => Why}
+    end.
+
+no_data() ->
+    #{
+        verdict => no_data,
+        detail =>
+            ~"No entry-point data for this advisory, so it is not ruled out."
+    }.
+
+sites(Sites, Index) ->
+    {Shown, Rest} = lists:split(min(3, length(Sites)), Sites),
+    Parts = [site(S, Index) || S <- Shown],
+    More =
+        case Rest of
+            [] -> [];
+            _ -> [io_lib:format("~b more", [length(Rest)])]
+        end,
+    iolist_to_binary(["Referenced from ", lists:join(", ", Parts ++ More), "."]).
+
+site({File, config, What}, _Index) ->
+    io_lib:format("~ts (~tp)", [relative(File), What]);
+site({Mod, Line, What}, #{modules := Modules}) ->
+    Where =
+        case Modules of
+            #{Mod := #{file := File}} -> relative(File);
+            _ -> atom_to_list(Mod)
+        end,
+    io_lib:format("~ts:~b (~ts)", [Where, Line, what(What)]).
+
+relative(File) ->
+    {ok, Cwd} = file:get_cwd(),
+    case string:prefix(File, Cwd ++ "/") of
+        nomatch -> File;
+        Rel -> Rel
+    end.
+
+what({M, F, '_'}) -> io_lib:format("~ts:~ts", [M, F]);
+what({M, F, A}) -> io_lib:format("~ts:~ts/~b", [M, F, A]);
+what(M) -> io_lib:format("~tp", [M]).
+
+is_unreachable(#{reachability := #{verdict := not_reachable}}) -> true;
+is_unreachable(_) -> false.
 
 app_roots(State) ->
     Apps = rebar_state:project_apps(State) ++ rebar_state:all_deps(State),
@@ -179,6 +364,12 @@ pkg_name({pkg, Name, _, _}) -> binary_to_list(Name).
 pkg_version({pkg, _, Vsn}) -> binary_to_list(Vsn);
 pkg_version({pkg, _, Vsn, _}) -> binary_to_list(Vsn).
 
+vuln_to_map(#{reachability := #{verdict := Verdict, detail := Detail}} = V) ->
+    (vuln_to_map(maps:remove(reachability, V)))#{
+        <<"reachability">> => #{
+            <<"verdict">> => atom_to_binary(Verdict), <<"detail">> => Detail
+        }
+    };
 vuln_to_map(#{
     ecosystem := Ecosystem,
     ghsa_id := GhsaId,
@@ -204,15 +395,52 @@ vuln_to_map(#{
         <<"url">> => Url
     }.
 
+report(Vulns, _Scanned, "openvex", Args, State) ->
+    Product =
+        case proplists:get_value(product, Args) of
+            undefined -> default_product(State);
+            P -> list_to_binary(P)
+        end,
+    Doc = rebar3_audit_vex:document(
+        Vulns, Product, erlang:system_time(millisecond)
+    ),
+    emit(json:encode(Doc), Args);
+report(Vulns, Scanned, "json", Args, _State) ->
+    emit(
+        json:encode(#{
+            <<"vulnerabilities">> => [vuln_to_map(V) || V <- Vulns],
+            <<"dependencies_scanned">> => Scanned
+        }),
+        Args
+    );
+report(Vulns, Scanned, Format, _Args, _State) ->
+    report(Vulns, Scanned, Format).
+
+emit(Json, Args) ->
+    case proplists:get_value(output, Args) of
+        undefined ->
+            io:put_chars(Json),
+            io:nl();
+        File ->
+            ok = file:write_file(File, [Json, $\n]),
+            rebar_api:info("Wrote ~ts", [File])
+    end.
+
+default_product(State) ->
+    case rebar_state:project_apps(State) of
+        [App | _] ->
+            iolist_to_binary([
+                "pkg:hex/",
+                rebar_app_info:name(App),
+                "@",
+                rebar_app_info:vsn(App)
+            ]);
+        [] ->
+            ~"pkg:hex/unknown"
+    end.
+
 report([], Scanned, _Format) ->
     rebar_api:info("No vulnerabilities found in ~b dependencies. ✓", [Scanned]);
-report(Vulns, Scanned, "json") ->
-    JSON = json:encode(#{
-        <<"vulnerabilities">> => [vuln_to_map(V) || V <- Vulns],
-        <<"dependencies_scanned">> => Scanned
-    }),
-    io:put_chars(JSON),
-    io:nl();
 report(Vulns, Scanned, _Human) ->
     rebar_api:warn(
         "~n╔══════════════════════════════════════════════════════════╗", []
@@ -230,17 +458,31 @@ report(Vulns, Scanned, _Human) ->
     ),
     lists:foreach(fun report_vuln/1, Vulns).
 
-report_vuln(#{
-    ghsa_id := GhsaId,
-    cve_id := CveId,
-    package := Package,
-    severity := Severity,
-    vulnerable_range := Range,
-    patched_version := Patched,
-    summary := Summary,
-    url := Url,
-    current_version := CurrentVsn
-}) ->
+report_reachability(#{reachability := #{verdict := Verdict, detail := Detail}}) ->
+    rebar_api:warn("  │ Reachable:  ~ts. ~ts", [
+        reachable_label(Verdict), Detail
+    ]);
+report_reachability(_) ->
+    ok.
+
+reachable_label(reachable) -> "yes";
+reachable_label(not_reachable) -> "no, does not fail the audit";
+reachable_label(unknown) -> "cannot rule out";
+reachable_label(no_data) -> "not analysed".
+
+report_vuln(
+    #{
+        ghsa_id := GhsaId,
+        cve_id := CveId,
+        package := Package,
+        severity := Severity,
+        vulnerable_range := Range,
+        patched_version := Patched,
+        summary := Summary,
+        url := Url,
+        current_version := CurrentVsn
+    } = Vuln
+) ->
     SevStr = severity_label(Severity),
     rebar_api:warn("  ~ts ~ts (~ts)", [SevStr, Package, CurrentVsn]),
     rebar_api:warn("  │ ~ts", [Summary]),
@@ -257,6 +499,7 @@ report_vuln(#{
         _ -> rebar_api:warn("  │ Fix:        Upgrade to ~ts", [Patched])
     end,
     rebar_api:warn("  │ URL:        ~ts", [Url]),
+    report_reachability(Vuln),
     rebar_api:warn("  │", []).
 
 parse_level("critical") ->

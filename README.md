@@ -26,9 +26,12 @@ rebar3 audit
 |------|-------|---------|-------------|
 | `--token` | `-t` | `GITHUB_TOKEN` env | GitHub token for API access |
 | `--level` | `-l` | `low` | Minimum severity to fail on: `critical`, `high`, `medium`, `low` |
-| `--format` | `-f` | `human` | Output format: `human` or `json` |
+| `--format` | `-f` | `human` | Output format: `human`, `json` or `openvex` |
 | `--ignore` | `-i` | — | GHSA ID to skip (repeat for multiple) |
 | `--otp` | | `false` | Also audit the OTP applications the project runs on |
+| `--reachability` | `-r` | `false` | Check whether vulnerable code is reachable; unreachable findings do not fail |
+| `--product` | | first app | Package URL of the product in OpenVEX output |
+| `--output` | `-o` | stdout | Write `json` or `openvex` output to a file |
 
 ```bash
 # Only fail on high and critical
@@ -42,6 +45,10 @@ rebar3 audit -i GHSA-xxxx-yyyy-zzzz -i GHSA-aaaa-bbbb-cccc
 
 # Include OTP itself (erts, ssl, ssh, ...)
 rebar3 audit --otp
+
+# Rule out findings your code cannot reach, and write an OpenVEX document
+rebar3 audit --otp --reachability
+rebar3 audit --otp --format openvex --output audit.vex.json
 ```
 
 ### OTP applications
@@ -56,6 +63,34 @@ application such as `ssh` is not reported unless something depends on it.
 
 The versions checked are those of the OTP that runs rebar3, so run the audit
 on the same OTP you ship.
+
+### Reachability and VEX
+
+A version match says a vulnerable package is present, not that its vulnerable
+code can run. With `--reachability` the plugin compiles the project and reads
+the debug info of every module in your apps and dependencies, then checks each
+finding against the ways its vulnerable code can be reached:
+
+```
+  🟠 HIGH     ssh (6.0.8)
+  │ SFTP root confinement bypass via symlinked path components
+  │ Reachable:  no, does not fail the audit. The SFTP server only runs inside
+  │             an SSH daemon. ... No reference in 42 analysed modules or config.
+```
+
+- **OTP advisories** use a curated list of entry points per CVE, for example
+  "the SSH RCE only runs in a daemon, so `ssh:daemon/*`".
+- **Hex advisories** for a library are reachable only through that library's
+  modules, so a dependency nothing references is ruled out. A dependency
+  that is an application started at boot is never ruled out.
+
+Unreachable findings stay in the report but do not fail the audit. Anything the
+analysis cannot settle (modules without debug info, dynamic calls that could
+reach an entry point, advisories with no entry-point data) still fails it.
+`--format openvex` writes the result as an [OpenVEX](https://openvex.dev)
+document, the format the EU Cyber Resilience Act's vulnerability handling
+expects tools to exchange. See the [reachability guide](guides/reachability.md)
+for the model and its limits.
 
 ## Example output
 
