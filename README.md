@@ -192,6 +192,17 @@ submission to watch what you shipped, `rebar3 audit` to gate the build.
 - **rebar.lock** must exist (run `rebar3 compile` first)
 - **Network access** to `api.github.com`
 
+## Verifying a release
+
+Each release on Hex carries a build provenance attestation, signed only after
+CI rebuilt the tarball from the tag and got the same sha256 that Hex serves
+and `rebar.lock` records:
+
+```bash
+curl -sO https://repo.hex.pm/tarballs/rebar3_audit-0.5.2.tar
+gh attestation verify rebar3_audit-0.5.2.tar --repo Taure/rebar3_audit
+```
+
 ## Documentation
 
 Full guides available via `rebar3 ex_doc`:
