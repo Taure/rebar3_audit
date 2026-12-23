@@ -133,7 +133,7 @@ behaviour_attribute_test() ->
 
 config_test() ->
     Dir = tmp(),
-    Sys = filename:join(Dir, "sys.config.src"),
+    Sys = path(Dir, "sys.config.src"),
     ok = file:write_file(
         Sys, ~"[{inets, [{services, [{httpd, [{port, ${PORT}}]}]}]}]."
     ),
@@ -149,7 +149,7 @@ config_test() ->
 
 vm_args_test() ->
     Dir = tmp(),
-    Args = filename:join(Dir, "vm.args.src"),
+    Args = path(Dir, "vm.args.src"),
     ok = file:write_file(
         Args,
         ~"## see `clustering.md`, it's long\n-name ${NODE}@host\n-s httpd start\n+K true\n"
@@ -166,12 +166,21 @@ vm_args_test() ->
 
 unreadable_config_test() ->
     Dir = tmp(),
-    Sys = filename:join(Dir, "sys.config"),
+    Sys = path(Dir, "sys.config"),
     ok = file:write_file(Sys, <<255, 254, 0>>),
     Index = rebar3_audit_reach:index([m1(~"s() -> ok.")], [Sys]),
     ?assertMatch(
         {unknown, _}, rebar3_audit_reach:verdict(?DAEMON, [], Index)
     ).
+
+unicode_path_test() ->
+    Dir = path(tmp(), "ユーザー"),
+    ok = filelib:ensure_path(Dir),
+    Sys = path(Dir, "sys.config"),
+    ok = file:write_file(Sys, <<255, 254, 0>>),
+    Index = rebar3_audit_reach:index([m1(~"s() -> ok.")], [Sys]),
+    {unknown, Why} = rebar3_audit_reach:verdict(?DAEMON, [], Index),
+    ?assertNotEqual(nomatch, string:find(Why, ~"ユーザー")).
 
 no_debug_info_test() ->
     Beam = m(m1, ~"s() -> ok.", []),
@@ -200,7 +209,7 @@ m(Name, Body) -> m(Name, Body, [debug_info]).
 
 m(Name, Body, Opts) ->
     Dir = tmp(),
-    Src = filename:join(Dir, atom_to_list(Name) ++ ".erl"),
+    Src = path(Dir, atom_to_list(Name) ++ ".erl"),
     ok = file:write_file(Src, [
         "-module(",
         atom_to_list(Name),
@@ -208,19 +217,24 @@ m(Name, Body, Opts) ->
         Body,
         "\n"
     ]),
-    {ok, Name, Bin} = compile:file(Src, [binary, return_errors | Opts]),
-    Beam = filename:join(Dir, atom_to_list(Name) ++ ".beam"),
-    ok = file:write_file(Beam, Bin),
+    Beam = path(Dir, atom_to_list(Name) ++ ".beam"),
+    case compile:file(Src, [binary, return_errors | Opts]) of
+        {ok, Name, Bin} when is_binary(Bin) -> ok = file:write_file(Beam, Bin)
+    end,
     Beam.
 
 tmp() ->
-    Dir = filename:join([
-        "/tmp",
-        "rebar3_audit_reach_tests",
+    Dir = path(
+        "/tmp/rebar3_audit_reach_tests",
         integer_to_list(erlang:unique_integer([positive]))
-    ]),
+    ),
     ok = filelib:ensure_path(Dir),
     Dir.
+
+path(Dir, Name) ->
+    case filename:join(Dir, Name) of
+        Path when is_list(Path) -> Path
+    end.
 
 source_file_test() ->
     Beam = m1(~"s() -> ok."),

@@ -9,18 +9,18 @@
 ) -> [map()].
 check(Deps, Advisories, IgnoreIds) ->
     IgnoreSet = sets:from_list([list_to_binary(Id) || Id <- IgnoreIds]),
-    lists:foldl(
-        fun({_LocalName, PkgName, Version}, Acc) ->
-            check_dep(PkgName, Version, Advisories, IgnoreSet) ++ Acc
-        end,
-        [],
-        Deps
-    ).
+    lists:append([
+        check_dep(PkgName, Version, Advisories, IgnoreSet)
+     || {_LocalName, PkgName, Version} <- Deps
+    ]).
 
 %%--------------------------------------------------------------------
 %% Internal
 %%--------------------------------------------------------------------
 
+-spec check_dep(
+    string(), string(), [rebar3_audit_advisory:advisory()], sets:set(binary())
+) -> [map()].
 check_dep(PkgName, Version, Advisories, IgnoreSet) ->
     PkgBin = list_to_binary(PkgName),
     lists:filtermap(
@@ -30,6 +30,9 @@ check_dep(PkgName, Version, Advisories, IgnoreSet) ->
         Advisories
     ).
 
+-spec check_advisory(
+    binary(), string(), rebar3_audit_advisory:advisory(), sets:set(binary())
+) -> false | {true, map()}.
 check_advisory(
     PkgBin,
     Version,

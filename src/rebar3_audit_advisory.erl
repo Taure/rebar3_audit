@@ -228,10 +228,12 @@ ssl_opts() ->
 
 %% Extract the `rel="next"` URL from an RFC 5988 Link header, e.g.
 %% `<https://api.github.com/advisories?...&after=CURSOR>; rel="next", <...>; rel="last"`.
+%% Response headers from httpc, untyped.
+-spec next_url(dynamic()) -> {ok, string()} | none.
 next_url(Headers) ->
-    case proplists:get_value("link", Headers) of
-        undefined -> none;
-        Link -> next_url_segment(string:split(Link, ",", all))
+    case [Link || {"link", Link} <- Headers] of
+        [Link | _] -> next_url_segment(string:split(Link, ",", all));
+        [] -> none
     end.
 
 next_url_segment([]) ->

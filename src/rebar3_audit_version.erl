@@ -20,7 +20,7 @@
 parse(Vsn) when is_binary(Vsn) ->
     parse(binary_to_list(Vsn));
 parse(Vsn) when is_list(Vsn) ->
-    Cleaned = strip_pre(string:trim(Vsn)),
+    Cleaned = strip_pre(trim(Vsn)),
     case string:tokens(Cleaned, ".") of
         [Major, Minor, Patch] ->
             try
@@ -75,40 +75,48 @@ strip_pre(Vsn) ->
         _ -> Vsn
     end.
 
+-spec trim(string()) -> string().
+trim(S) ->
+    lists:reverse(skip_space(lists:reverse(skip_space(S)))).
+
+-spec skip_space(string()) -> string().
+skip_space(S) ->
+    lists:dropwhile(fun(C) -> lists:member(C, " \t\r\n") end, S).
+
 parse_range(Range) ->
     Parts = string:tokens(Range, ","),
-    [parse_constraint(string:trim(P)) || P <- Parts].
+    [parse_constraint(trim(P)) || P <- Parts].
 
 -spec parse_constraint(string()) -> constraint().
 parse_constraint(">=" ++ Rest) ->
-    {ok, V} = parse(string:trim(Rest)),
+    {ok, V} = parse(trim(Rest)),
     {'>=', V};
 parse_constraint("<=" ++ Rest) ->
-    {ok, V} = parse(string:trim(Rest)),
+    {ok, V} = parse(trim(Rest)),
     {'<=', V};
 parse_constraint(">" ++ Rest) ->
-    case string:trim(Rest) of
+    case trim(Rest) of
         "=" ++ Rest2 ->
-            {ok, V} = parse(string:trim(Rest2)),
+            {ok, V} = parse(trim(Rest2)),
             {'>=', V};
         Trimmed ->
             {ok, V} = parse(Trimmed),
             {'>', V}
     end;
 parse_constraint("<" ++ Rest) ->
-    case string:trim(Rest) of
+    case trim(Rest) of
         "=" ++ Rest2 ->
-            {ok, V} = parse(string:trim(Rest2)),
+            {ok, V} = parse(trim(Rest2)),
             {'<=', V};
         Trimmed ->
             {ok, V} = parse(Trimmed),
             {'<', V}
     end;
 parse_constraint("=" ++ Rest) ->
-    {ok, V} = parse(string:trim(Rest)),
+    {ok, V} = parse(trim(Rest)),
     {'=', V};
 parse_constraint(Other) ->
-    {ok, V} = parse(string:trim(Other)),
+    {ok, V} = parse(trim(Other)),
     {'=', V}.
 
 satisfies(Vsn, {'<', Target}) -> compare(Vsn, Target) =:= lt;

@@ -14,7 +14,7 @@ value somewhere; the names in a static call such as `lists:zip/2` are not
 values and do not count.
 """.
 
--export([index/2, scan/1, verdict/3]).
+-export([index/2, scan/1, verdict/3, module_name/1]).
 
 -type site() :: {module(), atom(), arity() | '_', pos_integer()}.
 -type dyn() :: {module() | '_', atom() | '_', pos_integer()}.
@@ -31,22 +31,30 @@ values and do not count.
     modules := #{module() => module_index()},
     config := config_index()
 }.
+-type called() ::
+    {module(), pos_integer(), term()} | {file:filename(), config, term()}.
 -type verdict() ::
-    {called, [{module(), pos_integer() | config, term()}]}
+    {called, [called()]}
     | {not_reachable, non_neg_integer()}
     | {unknown, binary()}.
 
--export_type([index/0, verdict/0]).
+-export_type([index/0, verdict/0, called/0]).
 
 -spec index([file:filename()], [file:filename()]) -> index().
 index(Beams, ConfigFiles) ->
     #{
         modules => maps:from_list([
-            {list_to_atom(filename:basename(B, ".beam")), scan(B)}
+            {module_name(B), scan(B)}
          || B <- Beams
         ]),
         config => maps:from_list([{F, config_atoms(F)} || F <- ConfigFiles])
     }.
+
+-spec module_name(file:filename()) -> module().
+module_name(Beam) ->
+    case filename:basename(Beam, ".beam") of
+        Name when is_list(Name) -> list_to_atom(Name)
+    end.
 
 -spec scan(file:filename() | binary()) -> module_index().
 scan(Beam) ->
@@ -77,7 +85,7 @@ verdict(Entries, Exclude, #{modules := Modules0, config := Config}) ->
             {called, lists:usort(Called)};
         Opaque =/= [] ->
             {unknown,
-                iolist_to_binary(
+                text(
                     io_lib:format(
                         "no debug info, so not analysed: ~ts",
                         [join(Opaque)]
@@ -85,7 +93,7 @@ verdict(Entries, Exclude, #{modules := Modules0, config := Config}) ->
                 )};
         Dynamic =/= [] ->
             {unknown,
-                iolist_to_binary(
+                text(
                     io_lib:format(
                         "dynamic calls could reach an entry point: ~ts",
                         [join(lists:usort(Dynamic))]
@@ -93,9 +101,11 @@ verdict(Entries, Exclude, #{modules := Modules0, config := Config}) ->
                 )};
         Unreadable =/= [] ->
             {unknown,
-                iolist_to_binary(
+                text(
                     io_lib:format(
-                        "config could not be read: ~ts", [join(Unreadable)]
+                        "config could not be read: ~ts", [
+                            lists:join(", ", Unreadable)
+                        ]
                     )
                 )};
         true ->
@@ -240,6 +250,9 @@ add_dynamic(Dyn, #{dynamic := Dyns} = Acc) -> Acc#{dynamic := [Dyn | Dyns]}.
 %% Matching entries
 %%--------------------------------------------------------------------
 
+-spec called(
+    rebar3_audit_entries:entry(), #{module() => module_index()}, config_index()
+) -> [called()].
 called({call, M, F, A}, Modules, _Config) ->
     [
         {Mod, L, {M, F, SA}}
@@ -301,16 +314,20 @@ all_atoms(Modules, Config) ->
 %% Files erl_scan rejects, such as vm.args, are split into words instead:
 %% extra words can only make a verdict more cautious.
 config_atoms(File) ->
-    maybe
-        {ok, Bin} ?= file:read_file(File),
-        Text = unicode:characters_to_list(Bin),
-        true ?= is_list(Text),
-        case erl_scan:string(Text) of
-            {ok, Tokens, _} -> lists:usort([A || {atom, _, A} <- Tokens]);
-            _ -> words(Text)
-        end
-    else
-        _ -> unreadable
+    case file:read_file(File) of
+        {ok, Bin} ->
+            case unicode:characters_to_list(Bin) of
+                Text when is_list(Text) -> tokens(Text);
+                _ -> unreadable
+            end;
+        {error, _} ->
+            unreadable
+    end.
+
+tokens(Text) ->
+    case erl_scan:string(Text) of
+        {ok, Tokens, _} -> lists:usort([A || {atom, _, A} <- Tokens]);
+        _ -> words(Text)
     end.
 
 %% Only existing atoms can equal an entry, so no new atoms are created.
@@ -331,3 +348,9 @@ word_char(C) ->
 
 join(Items) ->
     lists:join(", ", [io_lib:format("~tp", [I]) || I <- Items]).
+
+-spec text(unicode:chardata()) -> binary().
+text(Chars) ->
+    case unicode:characters_to_binary(Chars) of
+        Bin when is_binary(Bin) -> Bin
+    end.
