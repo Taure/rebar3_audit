@@ -63,9 +63,10 @@ do(State) ->
                 true -> compile_and_assess(Found, Deps, State);
                 false -> {ok, Found}
             end,
+        {ok, Pins} ?= pins(State),
         Prov =
-            case arg(provenance, Args, false) of
-                true -> provenance(Deps, Token, State);
+            case arg(provenance, Args, false) orelse map_size(Pins) > 0 of
+                true -> provenance(Deps, Pins, Token, State);
                 false -> none
             end,
         report(
@@ -103,15 +104,23 @@ format_error({vulnerabilities_found, Count}) ->
             _ -> "vulnerabilities"
         end
     ]);
+format_error({bad_pin, Entry}) ->
+    io_lib:format(
+        "Bad provenance pin in rebar.config: ~tp. Use {Package, \"Owner/Repo\"} or "
+        "{Package, #{repository => \"Owner/Repo\", signer => "
+        "\"Owner/Repo/.github/workflows/File.yml\"}}.",
+        [Entry]
+    );
 format_error({provenance_invalid, Count}) ->
     io_lib:format(
-        "~b ~s a provenance attestation that does not verify. The tarball in "
-        "rebar.lock may not be the one its repository built.",
+        "~b ~s the provenance check: an attestation that does not verify, or "
+        "a pinned package without a verified one. The tarball in rebar.lock "
+        "may not be the one its repository built.",
         [
             Count,
             case Count of
-                1 -> "dependency has";
-                _ -> "dependencies have"
+                1 -> "dependency fails";
+                _ -> "dependencies fail"
             end
         ]
     );
@@ -179,8 +188,39 @@ audit_otp(Token, IgnoreIds, OtpApps) ->
         {ok, Vulns}
     end.
 
-provenance(Deps, Token, State) ->
+%% Pins in rebar.config turn the provenance check on by themselves, so a
+%% forgotten --provenance cannot switch them off.
+pins(State) ->
+    Config = rebar_state:get(State, rebar3_audit, []),
+    rebar3_audit_provenance:parse_pins(
+        proplists:get_value(provenance, Config, [])
+    ).
+
+provenance(Deps, Pins, Token, State) ->
     Sums = outer_checksums(State),
+    Locked = [list_to_binary(Pkg) || {_, Pkg, _} <- Deps],
+    [
+        rebar_api:warn(
+            "Provenance is pinned for ~ts, which is not a Hex dependency.", [P]
+        )
+     || P <- lists:sort(maps:keys(Pins)), not lists:member(P, Locked)
+    ],
+    Unchecksummed = [
+        #{
+            package => list_to_binary(Pkg),
+            version => list_to_binary(Vsn),
+            status => invalid,
+            repository => maps:get(
+                repository, maps:get(list_to_binary(Pkg), Pins)
+            ),
+            repository_source => pinned,
+            detail =>
+                ~"required by the pin: rebar.lock has no outer checksum to verify"
+        }
+     || {Local, Pkg, Vsn} <- Deps,
+        not is_map_key(Local, Sums),
+        is_map_key(list_to_binary(Pkg), Pins)
+    ],
     Checkable = [
         {Pkg, Vsn, maps:get(Local, Sums)}
      || {Local, Pkg, Vsn} <- Deps, is_map_key(Local, Sums)
@@ -200,7 +240,8 @@ provenance(Deps, Token, State) ->
     ]),
     case rebar3_audit_provenance:trusted_root() of
         {ok, Root} ->
-            rebar3_audit_provenance:check(Checkable, Token, Root);
+            rebar3_audit_provenance:check(Checkable, Pins, Token, Root) ++
+                Unchecksummed;
         {error, Reason} ->
             rebar_api:abort("Cannot read the Sigstore trusted root: ~tp", [
                 Reason
@@ -542,6 +583,7 @@ report_provenance(Findings) ->
 %% Hex records the repository of a Workload Identity publish; a package
 %% link is whatever the maintainer typed.
 source_note(package_link) -> " (named by the package's links)";
+source_note(pinned) -> " (pinned)";
 source_note(_) -> "".
 
 report(Vulns, _Scanned, "openvex", Args, State) ->

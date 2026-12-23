@@ -20,10 +20,10 @@ Certificate transparency (SCT) proofs in the certificate are not checked.
 
 -include_lib("public_key/include/public_key.hrl").
 
--export([check/3, verify/3, load_trusted_root/1, trusted_root/0]).
+-export([check/4, verify/3, load_trusted_root/1, trusted_root/0, parse_pins/1]).
 
 -ifdef(TEST).
--export([published_from/1, github_repo/1, judge/3]).
+-export([published_from/1, github_repo/1, judge/3, pinned/1]).
 -endif.
 
 -define(BUNDLE_V03, ~"application/vnd.dev.sigstore.bundle.v0.3+json").
@@ -38,7 +38,13 @@ Certificate transparency (SCT) proofs in the certificate are not checked.
 -define(OID_SOURCE_REF, {1, 3, 6, 1, 4, 1, 57264, 1, 14}).
 -define(OID_RUN, {1, 3, 6, 1, 4, 1, 57264, 1, 21}).
 
--type expected() :: #{digest := binary(), repository := binary()}.
+-type expected() :: #{
+    digest := binary(),
+    repository := binary(),
+    signer => binary()
+}.
+-type pin() :: #{repository := binary(), signer => binary()}.
+-type pins() :: #{binary() => pin()}.
 -type result() :: #{
     signer := binary(),
     commit := binary(),
@@ -52,10 +58,10 @@ Certificate transparency (SCT) proofs in the certificate are not checked.
     version := binary(),
     status := status(),
     repository := binary() | null,
-    repository_source := hex_publish | package_link | null,
+    repository_source := pinned | hex_publish | package_link | null,
     detail := binary()
 }.
--export_type([expected/0, result/0, finding/0]).
+-export_type([expected/0, result/0, finding/0, pins/0]).
 
 -doc """
 Looks up and verifies the provenance of each `{Package, Version, Sha256}`,
@@ -64,22 +70,61 @@ where Sha256 is the outer checksum from rebar.lock.
 The repository a package is expected to be built in is the one Hex recorded
 when the release was published with Workload Identity, else the GitHub link
 in the package metadata. Attestations are read from that repository.
+
+A package in `Pins` is looked up in its pinned repository instead, and must
+verify there, signed by the pinned workflow if one is given. Anything less,
+including no attestation or a lookup that failed, makes it invalid.
 """.
--spec check([{string(), string(), binary()}], string() | undefined, map()) ->
+-spec check(
+    [{string(), string(), binary()}], pins(), string() | undefined, map()
+) ->
     [finding()].
-check(Deps, Token, Root) ->
+check(Deps, Pins, Token, Root) ->
     [
-        check_dep(Pkg, Vsn, lower(Sum), Token, Root)
+        check_dep(
+            Pkg,
+            Vsn,
+            lower(Sum),
+            maps:get(list_to_binary(Pkg), Pins, none),
+            Token,
+            Root
+        )
      || {Pkg, Vsn, Sum} <- Deps
     ].
 
-check_dep(Pkg, Vsn, Digest, Token, Root) ->
-    Base = #{
+check_dep(Pkg, Vsn, Digest, none, Token, Root) ->
+    lookup(Pkg, Vsn, Digest, Token, Root);
+check_dep(Pkg, Vsn, Digest, #{repository := Repo} = Pin, Token, Root) ->
+    Base = base(Pkg, Vsn),
+    F =
+        case attestations(Repo, Digest, Token) of
+            {ok, Bundles} ->
+                Expected = maps:merge(#{digest => Digest}, Pin),
+                finding(Base, judge(Bundles, Expected, Root));
+            {error, Reason} ->
+                Base#{
+                    status => unchecked,
+                    detail => text(io_lib:format("~tp", [Reason]))
+                }
+        end,
+    pinned(F#{repository := Repo, repository_source := pinned}).
+
+%% A pin is a requirement: only a verified attestation satisfies it.
+pinned(#{status := verified} = F) ->
+    F;
+pinned(#{detail := Detail} = F) ->
+    F#{status := invalid, detail := <<"required by the pin: ", Detail/binary>>}.
+
+base(Pkg, Vsn) ->
+    #{
         package => list_to_binary(Pkg),
         version => list_to_binary(Vsn),
         repository => null,
         repository_source => null
-    },
+    }.
+
+lookup(Pkg, Vsn, Digest, Token, Root) ->
+    Base = base(Pkg, Vsn),
     maybe
         {ok, Release} ?=
             get_json(hex_api(["packages/", Pkg, "/releases/", Vsn]), []),
@@ -634,7 +679,7 @@ statement(Payload, #{digest := Digest}) ->
 
 %% GitHub Actions identity
 
-identity(Cert, #{repository := Repo}, Time) ->
+identity(Cert, #{repository := Repo} = Expected, Time) ->
     Ext = extensions(Cert),
     Source = maps:get(?OID_SOURCE_REPO, Ext, undefined),
     Want = <<"https://github.com/", Repo/binary>>,
@@ -650,14 +695,104 @@ identity(Cert, #{repository := Repo}, Time) ->
                     lower(Source) =:= lower(Want),
                 {repository_mismatch, Source}
             ),
+        Signer = maps:get(?OID_SIGNER, Ext, ~""),
+        ok ?= signer(Signer, Expected),
         {ok, #{
-            signer => maps:get(?OID_SIGNER, Ext, ~""),
+            signer => Signer,
             commit => maps:get(?OID_SOURCE_DIGEST, Ext, ~""),
             ref => maps:get(?OID_SOURCE_REF, Ext, ~""),
             run => maps:get(?OID_RUN, Ext, ~""),
             integrated_time => Time
         }}
     end.
+
+%% The signer URI is https://github.com/OWNER/REPO/PATH@REF; a pin names the
+%% workflow without the ref.
+signer(Signer, #{signer := Want}) ->
+    Prefix = lower(<<"https://github.com/", Want/binary, "@">>),
+    check(
+        byte_size(Signer) > byte_size(Prefix) andalso
+            lower(binary:part(Signer, 0, byte_size(Prefix))) =:= Prefix,
+        {signer_mismatch, Signer}
+    );
+signer(_, _) ->
+    ok.
+
+-doc """
+Parses the `provenance` pins from the rebar3_audit config: a list of
+`{Package, "Owner/Repo"}` or
+`{Package, #{repository => "Owner/Repo", signer => "Owner/Repo/.github/workflows/File.yml"}}`.
+""".
+-spec parse_pins(term()) -> {ok, pins()} | {error, {bad_pin, term()}}.
+parse_pins(Entries) when is_list(Entries) ->
+    Parsed = [{E, parse_pin(E)} || E <- Entries],
+    case [E || {E, error} <- Parsed] of
+        [] -> {ok, maps:from_list([P || {_, {ok, P}} <- Parsed])};
+        [Bad | _] -> {error, {bad_pin, Bad}}
+    end;
+parse_pins(Other) ->
+    {error, {bad_pin, Other}}.
+
+parse_pin({Pkg, #{repository := Repo} = Opts}) ->
+    maybe
+        {ok, Name} ?= name(Pkg),
+        {ok, R} ?= repo_name(Repo),
+        {ok, Pin} ?=
+            case Opts of
+                #{signer := Signer} ->
+                    maybe
+                        {ok, S} ?= workflow(Signer),
+                        {ok, #{repository => R, signer => S}}
+                    end;
+                _ ->
+                    {ok, #{repository => R}}
+            end,
+        {ok, {Name, Pin}}
+    end;
+parse_pin({Pkg, Repo}) ->
+    parse_pin({Pkg, #{repository => Repo}});
+parse_pin(_) ->
+    error.
+
+name(Pkg) when is_atom(Pkg) -> {ok, atom_to_binary(Pkg)};
+name(Pkg) -> to_binary(Pkg).
+
+repo_name(Repo) ->
+    maybe
+        {ok, Bin} ?= to_binary(Repo),
+        match ?=
+            re:run(
+                Bin,
+                ~"^[A-Za-z0-9_-][A-Za-z0-9_.-]*/[A-Za-z0-9_-][A-Za-z0-9_.-]*$",
+                [{capture, none}]
+            ),
+        {ok, Bin}
+    else
+        _ -> error
+    end.
+
+workflow(Signer) ->
+    maybe
+        {ok, Bin} ?= to_binary(Signer),
+        match ?=
+            re:run(
+                Bin,
+                ~"^[A-Za-z0-9_-][A-Za-z0-9_.-]*/[A-Za-z0-9_-][A-Za-z0-9_.-]*/\\.github/workflows/[A-Za-z0-9_.-]+\\.ya?ml$",
+                [{capture, none}]
+            ),
+        {ok, Bin}
+    else
+        _ -> error
+    end.
+
+to_binary(B) when is_binary(B) -> {ok, B};
+to_binary(L) when is_list(L) ->
+    case unicode:characters_to_binary(L) of
+        B when is_binary(B) -> {ok, B};
+        _ -> error
+    end;
+to_binary(_) ->
+    error.
 
 extensions(#'OTPCertificate'{
     tbsCertificate = #'OTPTBSCertificate'{extensions = Exts}

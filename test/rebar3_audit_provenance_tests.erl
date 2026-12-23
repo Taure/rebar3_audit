@@ -338,6 +338,81 @@ dot_repo_test() ->
 update_cert(B64, #{~"verificationMaterial" := VM} = B) ->
     B#{~"verificationMaterial" := VM#{~"certificate" := #{~"rawBytes" => B64}}}.
 
+-define(SIGNER, ~"Taure/erlang-ci/.github/workflows/hex-provenance.yml").
+
+signer_pinned_test() ->
+    Expected = (expected())#{signer => ?SIGNER},
+    ?assertMatch(
+        {ok, _}, rebar3_audit_provenance:verify(bundle(), Expected, root())
+    ).
+
+signer_case_test() ->
+    Expected = (expected())#{
+        signer => ~"taure/ERLANG-CI/.github/workflows/hex-provenance.yml"
+    },
+    ?assertMatch(
+        {ok, _}, rebar3_audit_provenance:verify(bundle(), Expected, root())
+    ).
+
+signer_other_test() ->
+    Expected = (expected())#{
+        signer => ~"Taure/erlang-ci/.github/workflows/release.yml"
+    },
+    ?assertMatch(
+        {error, {signer_mismatch, _}},
+        rebar3_audit_provenance:verify(bundle(), Expected, root())
+    ).
+
+signer_prefix_test() ->
+    Expected = (expected())#{
+        signer => ~"Taure/erlang-ci/.github/workflows/hex-provenance.y"
+    },
+    ?assertMatch(
+        {error, {signer_mismatch, _}},
+        rebar3_audit_provenance:verify(bundle(), Expected, root())
+    ).
+
+parse_pins_test() ->
+    ?assertEqual(
+        {ok, #{
+            ~"cowboy" => #{repository => ~"ninenines/cowboy"},
+            ~"kura" => #{repository => ~"Taure/kura", signer => ?SIGNER}
+        }},
+        rebar3_audit_provenance:parse_pins([
+            {cowboy, "ninenines/cowboy"},
+            {~"kura", #{
+                repository => ~"Taure/kura",
+                signer => "Taure/erlang-ci/.github/workflows/hex-provenance.yml"
+            }}
+        ])
+    ),
+    ?assertEqual({ok, #{}}, rebar3_audit_provenance:parse_pins([])).
+
+bad_pins_test() ->
+    Bad = fun(Pins) -> rebar3_audit_provenance:parse_pins(Pins) end,
+    ?assertEqual(
+        {error, {bad_pin, {cowboy, "cowboy"}}}, Bad([{cowboy, "cowboy"}])
+    ),
+    ?assertEqual({error, {bad_pin, {cowboy, "../x"}}}, Bad([{cowboy, "../x"}])),
+    ?assertMatch(
+        {error, {bad_pin, _}},
+        Bad([{cowboy, #{repository => "a/b", signer => "a/b/release.yml"}}])
+    ),
+    ?assertMatch({error, {bad_pin, _}}, Bad([{cowboy, #{signer => ?SIGNER}}])),
+    ?assertEqual({error, {bad_pin, cowboy}}, Bad([cowboy])),
+    ?assertEqual({error, {bad_pin, #{}}}, Bad(#{})).
+
+pinned_test() ->
+    F = #{status => verified, detail => ~"x"},
+    ?assertEqual(F, rebar3_audit_provenance:pinned(F)),
+    [
+        ?assertEqual(
+            #{status => invalid, detail => ~"required by the pin: why"},
+            rebar3_audit_provenance:pinned(#{status => S, detail => ~"why"})
+        )
+     || S <- [unattested, unchecked, invalid]
+    ].
+
 update_envelope(Fun, #{~"dsseEnvelope" := E} = B) ->
     B#{~"dsseEnvelope" := Fun(E)}.
 

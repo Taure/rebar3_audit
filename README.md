@@ -121,6 +121,13 @@ subject digest and source repository.
 
 A dependency without an attestation is listed and does not fail the audit; few
 packages have one yet. An attestation that exists and does not verify fails it.
+Pin the dependencies that matter to their repository in `rebar.config`, and
+those must verify:
+
+```erlang
+{rebar3_audit, [{provenance, [{cowboy, "ninenines/cowboy"}]}]}.
+```
+
 See the [provenance guide](guides/provenance.md).
 
 ## Example output
