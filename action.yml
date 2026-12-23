@@ -1,5 +1,5 @@
 name: Rebar3 Audit
-description: Audit rebar3 dependencies for known vulnerabilities using the GitHub Advisory Database
+description: Audit rebar3 dependencies and OTP for known vulnerabilities, with optional reachability and OpenVEX output
 
 author: Daniel Widgren
 
@@ -17,17 +17,29 @@ inputs:
     required: false
     default: ""
   format:
-    description: "Output format: human or json"
+    description: "Output format: human, json or openvex"
     required: false
     default: human
   level:
     description: "Minimum severity to fail on: critical, high, medium, low"
     required: false
     default: low
-  otp-version:
-    description: OTP version to use
+  otp:
+    description: Also audit the OTP applications the project runs on
     required: false
-    default: "28"
+    default: "false"
+  reachability:
+    description: Rule out findings whose vulnerable code is unreachable
+    required: false
+    default: "false"
+  output:
+    description: Write json or openvex output to this file
+    required: false
+    default: ""
+  otp-version:
+    description: OTP version to use. With otp, use the version you ship
+    required: false
+    default: "29"
   rebar3-version:
     description: Rebar3 version to use
     required: false
@@ -45,26 +57,31 @@ runs:
 
     - name: Inject rebar3_audit plugin
       run: |
-        echo '{project_plugins, [{rebar3_audit, {git, "https://github.com/Taure/rebar3_audit.git", {tag, "v0.1.0"}}}]}.' >> rebar.config
+        echo '{project_plugins, [{rebar3_audit, "~> 0.4"}]}.' >> rebar.config
       shell: bash
 
     - name: Run audit
       env:
         GITHUB_TOKEN: ${{ inputs.token }}
+        AUDIT_IGNORE: ${{ inputs.ignore }}
+        AUDIT_FORMAT: ${{ inputs.format }}
+        AUDIT_LEVEL: ${{ inputs.level }}
+        AUDIT_OTP: ${{ inputs.otp }}
+        AUDIT_REACHABILITY: ${{ inputs.reachability }}
+        AUDIT_OUTPUT: ${{ inputs.output }}
       run: |
-        IGNORE_FLAGS=""
-        if [ -n "${{ inputs.ignore }}" ]; then
-          IFS=',' read -ra IDS <<< "${{ inputs.ignore }}"
+        args=(--token "${GITHUB_TOKEN}" --format "${AUDIT_FORMAT}" --level "${AUDIT_LEVEL}")
+        if [ -n "${AUDIT_IGNORE}" ]; then
+          IFS=',' read -ra IDS <<< "${AUDIT_IGNORE}"
           for id in "${IDS[@]}"; do
-            IGNORE_FLAGS="${IGNORE_FLAGS} --ignore $(echo "${id}" | xargs)"
+            id="$(echo "${id}" | xargs)"
+            [ -n "${id}" ] && args+=(--ignore "${id}")
           done
         fi
-
-        rebar3 audit \
-          --token "${GITHUB_TOKEN}" \
-          --format "${{ inputs.format }}" \
-          --level "${{ inputs.level }}" \
-          ${IGNORE_FLAGS}
+        [ "${AUDIT_OTP}" = "true" ] && args+=(--otp)
+        [ "${AUDIT_REACHABILITY}" = "true" ] && args+=(--reachability)
+        [ -n "${AUDIT_OUTPUT}" ] && args+=(--output "${AUDIT_OUTPUT}")
+        rebar3 audit "${args[@]}"
       shell: bash
 
     - name: Clean up rebar.config
