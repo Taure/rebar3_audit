@@ -44,18 +44,47 @@ aborts the audit.
 `repository`, `repository_source` (`hex_publish` or `package_link`) and
 `detail` for each dependency.
 
+## Pinning packages
+
+For dependencies that matter, name the repository yourself instead of trusting
+what Hex says. In `rebar.config`:
+
+```erlang
+{rebar3_audit, [
+    {provenance, [
+        {cowboy, "ninenines/cowboy"},
+        {kura, #{
+            repository => "Taure/kura",
+            signer => "Taure/erlang-ci/.github/workflows/hex-provenance.yml"
+        }}
+    ]}
+]}.
+```
+
+A pinned package must have an attestation that verifies in that repository,
+signed by that workflow if `signer` is given (any ref). Anything else makes it
+`invalid` and fails the audit: no attestation, an attestation from another
+repository or workflow, a format this version cannot verify, or a lookup that
+failed. Pins turn the provenance check on by themselves, without
+`--provenance`, so they cannot be skipped by a missing flag. A pin for a
+package that is not a Hex dependency is reported as a warning.
+
 ## Limits
 
-- **The repository comes from Hex.** A verified result proves the tarball was
+- **Unpinned, the repository comes from Hex.** A verified result proves the tarball was
   built in the repository Hex names for the package. It does not prove that
   repository is the right one. Check the repository in the report. One named
   only by the package's links is marked as such: anyone who can edit the
   package metadata chooses it.
-- **Unattested does not fail.** A maintainer account that publishes an
-  unattested release, or points the package at a repository without
-  attestations, gets `unattested`, even if earlier versions verified.
-- **Any workflow in the repository counts.** The signing workflow and ref are
-  shown but not pinned; a workflow on any branch of that repository can sign.
+- **Unattested does not fail unless pinned.** A maintainer account that
+  publishes an unattested release, or points the package at a repository
+  without attestations, gets `unattested`, even if earlier versions verified.
+  Pin the packages where that matters.
+- **The ref is not checked.** Without a `signer` pin any workflow in the
+  repository counts, and even with one, a run on any branch can sign.
+- **Older releases may not be attestable.** A tarball's metadata depends on
+  the rebar3_hex version that built it, so a release published with an older
+  rebar3_hex can rebuild with a different sha256 and get no attestation.
 - **Certificate transparency is not checked.** The signed certificate
   timestamps in the Fulcio certificate are not verified; the Rekor entry is.
 - **The trusted root is a snapshot.** It is the Sigstore public-good root at
