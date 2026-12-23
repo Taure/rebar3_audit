@@ -25,7 +25,7 @@ jobs:
 
       - uses: erlef/setup-beam@v1
         with:
-          otp-version: '28'
+          otp-version: '29.2.1'
           rebar3-version: '3.28.0'
 
       - name: Compile
