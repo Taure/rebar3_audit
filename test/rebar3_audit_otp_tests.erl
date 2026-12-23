@@ -53,6 +53,60 @@ closure_test() ->
         rebar3_audit_otp:closure([ssl, my_dep], Graph)
     ).
 
+release_apps_test() ->
+    Installed = #{
+        kernel => {"11.0.4", []},
+        stdlib => {"8.1.2", [kernel]},
+        ssl => {"11.7.9", [kernel, stdlib, crypto, public_key]},
+        public_key => {"1.21.9", [crypto, asn1]},
+        crypto => {"5.10.1", []},
+        asn1 => {"5.5.2", []},
+        ssh => {"6.0.8", [crypto]}
+    },
+    Release = [
+        {~"asn1", ~"5.5"},
+        {~"crypto", ~"5.9"},
+        {~"erts", ~"17.0.2"},
+        {~"kernel", ~"11.0.2"},
+        {~"public_key", ~"1.21.2"},
+        {~"ssh", ~"6.0.1"},
+        {~"ssl", ~"11.7.2"},
+        {~"stdlib", ~"8.0.1"},
+        {~"rebar3_audit_never_an_atom_app", ~"1.0"}
+    ],
+    ?assertEqual(
+        [
+            {~"erts", ~"17.0.2"},
+            {~"asn1", ~"5.5"},
+            {~"crypto", ~"5.9"},
+            {~"kernel", ~"11.0.2"},
+            {~"public_key", ~"1.21.2"},
+            {~"ssl", ~"11.7.2"},
+            {~"stdlib", ~"8.0.1"}
+        ],
+        rebar3_audit_otp:release_apps([ssl], Release, Installed)
+    ).
+
+release_apps_missing_from_release_test() ->
+    Installed = #{kernel => {"11.0.4", []}, stdlib => {"8.1.2", [kernel]}},
+    Release = [{~"erts", ~"6.0"}, {~"kernel", ~"3.0"}, {~"stdlib", ~"2.0"}],
+    ?assertEqual(
+        [{~"erts", ~"6.0"}, {~"kernel", ~"3.0"}, {~"stdlib", ~"2.0"}],
+        rebar3_audit_otp:release_apps([ssl, my_dep], Release, Installed)
+    ).
+
+release_apps_installed_graph_test() ->
+    Apps = rebar3_audit_otp:release_apps([ssh], [
+        {~"erts", ~"17.0.2"},
+        {~"kernel", ~"11.0.2"},
+        {~"stdlib", ~"8.0.1"},
+        {~"crypto", ~"5.9"},
+        {~"public_key", ~"1.21.2"},
+        {~"ssh", ~"6.0.1"}
+    ]),
+    ?assert(lists:member({~"ssh", ~"6.0.1"}, Apps)),
+    ?assert(lists:member({~"crypto", ~"5.9"}, Apps)).
+
 closure_cycle_test() ->
     Graph = #{a => {"1", [b]}, b => {"1", [a]}},
     ?assertEqual([a, b], rebar3_audit_otp:closure([a], Graph)).

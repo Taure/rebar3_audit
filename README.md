@@ -31,6 +31,7 @@ rebar3 audit
 | `--format` | `-f` | `human` | Output format: `human`, `json` or `openvex` |
 | `--ignore` | `-i` | none | GHSA ID to skip (repeat for multiple) |
 | `--otp` | | `false` | Also audit the OTP applications the project runs on |
+| `--otp-version` | | installed OTP | Audit this OTP release (e.g. `29.1.3`) instead; implies `--otp` |
 | `--reachability` | `-r` | `false` | Check whether vulnerable code is reachable; unreachable findings do not fail |
 | `--provenance` | | `false` | Verify the build provenance attestations of Hex dependencies; one that does not verify fails |
 | `--product` | | first app | Package URL of the product in OpenVEX output |
@@ -48,6 +49,9 @@ rebar3 audit -i GHSA-xxxx-yyyy-zzzz -i GHSA-aaaa-bbbb-cccc
 
 # Include OTP itself (erts, ssl, ssh, ...)
 rebar3 audit --otp
+
+# Audit the OTP your Docker image ships, not the one running rebar3
+rebar3 audit --otp-version 29.1.3
 
 # Rule out findings your code cannot reach, and write an OpenVEX document
 rebar3 audit --otp --reachability
@@ -67,8 +71,19 @@ which OTP applications the project runs on (the `applications` and
 `.app` files, plus erts) and checks their installed versions. An unused
 application such as `ssh` is not reported unless something depends on it.
 
-The versions checked are those of the OTP that runs rebar3, so run the audit
-on the same OTP you ship.
+The versions checked are those of the OTP that runs rebar3. To audit the OTP
+you ship when it differs, for example the one in your Docker image, pass its
+release with `--otp-version 29.1.3`. The plugin looks the release up in
+erlang/otp's [`otp_versions.table`](https://github.com/erlang/otp/blob/master/otp_versions.table)
+for its application versions, so it need not be installed. Which application
+depends on which still comes from the installed OTP's `.app` files. The table
+is cached under the user cache directory; an unknown release, or a table that
+cannot be fetched, fails the audit. The release must be exact: `29` is
+rejected with the newest 29 release named. To read it from an image:
+
+```bash
+docker run --rm erlang:29 sh -c 'cat "$(erl -noshell -eval "io:format(code:root_dir()), halt().")"/releases/*/OTP_VERSION'
+```
 
 Advisories list fixes both per application and per OTP release. On a stock
 install the plugin requires both to say affected; when they disagree it trusts

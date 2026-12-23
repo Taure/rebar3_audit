@@ -131,7 +131,9 @@ CI environments.
 ### Auditing OTP and writing VEX
 
 Run the audit on the OTP version you ship, since `--otp` checks the OTP that
-runs rebar3:
+runs rebar3. When the job runs a different OTP, for example because the
+Docker image pins its own, name the shipped release with
+`--otp-version 29.1.3` instead of `--otp`:
 
 ```yaml
 - name: Audit dependencies and OTP
