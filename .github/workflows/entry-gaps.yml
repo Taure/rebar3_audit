@@ -1,0 +1,58 @@
+name: Entry gaps
+
+on:
+  schedule:
+    - cron: '23 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: entry-gaps
+  cancel-in-progress: false
+
+jobs:
+  gaps:
+    name: OTP advisories without an entry
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TITLE: OTP advisories without a reachability entry
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: erlef/setup-beam@v1
+        with:
+          otp-version: '28'
+          rebar3-version: '3.28.0'
+
+      - name: Compile
+        run: rebar3 compile
+
+      - name: List erlang/otp advisories
+        run: gh api --paginate --slurp "repos/erlang/otp/security-advisories?per_page=100" > advisories.json
+
+      - name: Find advisories without an entry
+        id: gaps
+        run: |
+          count="$(escript scripts/entry_gaps.escript advisories.json body.md)"
+          echo "count=$count" >> "$GITHUB_OUTPUT"
+
+      - name: Open, update or close the tracking issue
+        env:
+          COUNT: ${{ steps.gaps.outputs.count }}
+        run: |
+          number="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$TITLE\" in:title" --json number,title \
+            --jq "[.[] | select(.title == env.TITLE)][0].number // empty")"
+          if [ "$COUNT" -gt 0 ]; then
+            if [ -n "$number" ]; then
+              gh issue edit "$number" --repo "$GITHUB_REPOSITORY" --body-file body.md
+            else
+              gh issue create --repo "$GITHUB_REPOSITORY" --title "$TITLE" --body-file body.md
+            fi
+          elif [ -n "$number" ]; then
+            gh issue close "$number" --repo "$GITHUB_REPOSITORY" --comment "Every published erlang/otp advisory has an entry."
+          fi
+          echo "$COUNT advisories without an entry" >> "$GITHUB_STEP_SUMMARY"
