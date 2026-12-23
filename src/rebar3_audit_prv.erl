@@ -184,6 +184,7 @@ assess(Vulns, Deps, State, Apps, Modules) ->
         filename:join(Root, F)
      || F <-
             filelib:wildcard("config/**/*.{config,src}", Root) ++
+                filelib:wildcard("config/**/vm.args", Root) ++
                 filelib:wildcard("*.config{,.src}", Root),
         not lists:prefix("rebar.config", filename:basename(F))
     ],

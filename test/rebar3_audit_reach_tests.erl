@@ -86,6 +86,36 @@ dynamic_child_spec_test() ->
     ],
     ?assertMatch({unknown, _}, verdict(?DAEMON, Mods)).
 
+static_call_names_test() ->
+    Mods = [
+        m(m1, ~"s(M, F, A) -> apply(M, F, A)."),
+        m(
+            m2,
+            ~"z(A, B) -> lists:zip(A, B).\nx() -> extract(1).\nextract(X) -> X."
+        )
+    ],
+    ?assertEqual(
+        {not_reachable, 2}, verdict([{call, zip, extract, '_'}], Mods)
+    ).
+
+fun_ref_names_test() ->
+    Mods = [
+        m(m1, ~"s(M, F, A) -> apply(M, F, A)."),
+        m(
+            m2,
+            ~"z() -> {fun lists:zip/2, fun tar:extract/1}."
+        )
+    ],
+    ?assertMatch({unknown, _}, verdict([{call, zip, extract, '_'}], Mods)).
+
+module_call_test() ->
+    ?assertMatch(
+        {called, [{m1, _, ssh_sftpd}]},
+        verdict([{module, ssh_sftpd}], [
+            m1(~"s() -> ssh_sftpd:subsystem_spec([]).")
+        ])
+    ).
+
 module_atom_in_literal_test() ->
     Src =
         ~"s(H) -> ssl:connect(H, 443, [{crl_cache, {ssl_crl_cache, {internal, []}}}]).",
@@ -115,6 +145,23 @@ config_test() ->
     ?assertMatch(
         {called, [{Sys, config, httpd}]},
         rebar3_audit_reach:verdict([{module, httpd}], [], Index)
+    ).
+
+vm_args_test() ->
+    Dir = tmp(),
+    Args = filename:join(Dir, "vm.args.src"),
+    ok = file:write_file(
+        Args,
+        ~"## see `clustering.md`, it's long\n-name ${NODE}@host\n-s httpd start\n+K true\n"
+    ),
+    Index = rebar3_audit_reach:index([m1(~"s() -> ok.")], [Args]),
+    ?assertMatch(
+        {called, [{Args, config, httpd}]},
+        rebar3_audit_reach:verdict([{module, httpd}], [], Index)
+    ),
+    ?assertEqual(
+        {not_reachable, 1},
+        rebar3_audit_reach:verdict([{module, ssh_sftpd}], [], Index)
     ).
 
 unreadable_config_test() ->

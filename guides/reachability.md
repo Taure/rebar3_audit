@@ -25,8 +25,9 @@ your apps and dependencies. From each module it collects:
   triple
 
 It also tokenises config files (`config/**/*.config`, `config/**/*.src`,
-`sys.config` and friends at the root). Templates such as `sys.config.src` do not
-need to be valid terms.
+`config/**/vm.args`, `sys.config` and friends at the root). Templates such as
+`sys.config.src` do not need to be valid terms, and a file that does not
+tokenise as Erlang, such as `vm.args`, is read as plain words.
 
 OTP itself is not analysed. Inside OTP almost every module refers to almost every
 other, so a reference graph says nothing. OTP-internal callers that matter are
@@ -42,7 +43,9 @@ written into the entry points instead.
 | `no_data` | There are no entry points for this advisory. | yes |
 
 A dynamic call counts against an entry point `M:F` when the atoms it would need
-(`M`, `F`, or both) appear anywhere in the analysed code or config. An atom
+(`M`, `F`, or both) appear as values anywhere in the analysed code or config.
+The names in a static call such as `lists:zip(A, B)` are not values and do not
+count; a `fun lists:zip/2` reference does. An atom
 built at runtime with `list_to_atom/1` is not seen. That is the one way to
 reach vulnerable code this analysis misses.
 
