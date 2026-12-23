@@ -1,0 +1,52 @@
+-module(rebar3_audit_entries_tests).
+
+-include_lib("eunit/include/eunit.hrl").
+
+ssh_rce_is_daemon_only_test() ->
+    ?assertMatch(
+        {ok, [{call, ssh, daemon, '_'}], _},
+        rebar3_audit_entries:lookup(~"CVE-2025-32433")
+    ).
+
+sftpd_includes_daemon_test() ->
+    {ok, Entries, _} = rebar3_audit_entries:lookup(~"CVE-2026-53422"),
+    ?assert(lists:member({call, ssh, daemon, '_'}, Entries)),
+    ?assert(lists:member({module, ssh_sftpd}, Entries)).
+
+unknown_cve_test() ->
+    ?assertEqual(none, rebar3_audit_entries:lookup(~"CVE-1999-0001")).
+
+null_cve_test() ->
+    ?assertEqual(none, rebar3_audit_entries:lookup(null)).
+
+every_curated_cve_is_well_formed_test() ->
+    Cves = [
+        ~"CVE-2025-32433",
+        ~"CVE-2025-4748",
+        ~"CVE-2026-96596",
+        ~"CVE-2026-116382",
+        ~"CVE-2026-55951",
+        ~"CVE-2026-48858",
+        ~"CVE-2026-21620",
+        ~"CVE-2026-70409",
+        ~"CVE-2026-119443",
+        ~"CVE-2026-49759"
+    ],
+    [
+        begin
+            {ok, Entries, Reason} = rebar3_audit_entries:lookup(Cve),
+            ?assert(is_binary(Reason)),
+            ?assertNotEqual([], Entries),
+            [?assert(valid(E)) || E <- Entries]
+        end
+     || Cve <- Cves
+    ].
+
+valid({call, M, F, A}) ->
+    is_atom(M) andalso is_atom(F) andalso (A =:= '_' orelse is_integer(A));
+valid({module, M}) ->
+    is_atom(M);
+valid({config, App, Key}) ->
+    is_atom(App) andalso is_atom(Key);
+valid(_) ->
+    false.
