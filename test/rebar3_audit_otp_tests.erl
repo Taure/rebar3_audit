@@ -104,7 +104,7 @@ parse_missing_severity_test() ->
 
 check_test() ->
     Apps = [{~"public_key", ~"1.20.3.2"}, {~"ssl", ~"11.0"}],
-    [Vuln] = rebar3_audit_otp:check(Apps, [advisory()], []),
+    [Vuln] = check(Apps, [advisory()], []),
     ?assertMatch(
         #{
             ecosystem := ~"otp",
@@ -118,13 +118,13 @@ check_test() ->
 
 check_fixed_test() ->
     Apps = [{~"public_key", ~"1.21.10"}],
-    ?assertEqual([], rebar3_audit_otp:check(Apps, [advisory()], [])).
+    ?assertEqual([], check(Apps, [advisory()], [])).
 
 check_ignored_test() ->
     Apps = [{~"public_key", ~"1.20.3.2"}],
     ?assertEqual(
         [],
-        rebar3_audit_otp:check(Apps, [advisory()], ["GHSA-89j7-9chq-5cc9"])
+        check(Apps, [advisory()], ["GHSA-89j7-9chq-5cc9"])
     ).
 
 installed_includes_erts_and_kernel_test() ->
@@ -151,14 +151,14 @@ unfixed_old_track_test() ->
         ]
     }),
     ?assertEqual(
-        [], rebar3_audit_otp:check([{~"ssh", ~"6.0.8"}], [Advisory], [])
+        [], check([{~"ssh", ~"6.0.8"}], [Advisory], [])
     ),
     ?assertMatch(
         [#{patched_version := ~"4.15.3.13, 5.1.4.9, 5.2.11"}],
-        rebar3_audit_otp:check([{~"ssh", ~"5.2.10"}], [Advisory], [])
+        check([{~"ssh", ~"5.2.10"}], [Advisory], [])
     ),
     ?assertMatch(
-        [_], rebar3_audit_otp:check([{~"ssh", ~"4.13.2.9"}], [Advisory], [])
+        [_], check([{~"ssh", ~"4.13.2.9"}], [Advisory], [])
     ).
 
 vuln(Name, Range, Patched) ->
@@ -167,3 +167,86 @@ vuln(Name, Range, Patched) ->
         ~"vulnerable_version_range" => Range,
         ~"patched_versions" => Patched
     }.
+
+check(Apps, Advisories, Ignore) ->
+    {Vulns, []} = rebar3_audit_otp:check(Apps, Advisories, Ignore, patched),
+    Vulns.
+
+%% CVE-2026-128875 as published: the erts fix is listed as 17.2, but OTP 29.2
+%% shipped it in erts 17.1.3 and OTP 29.2.1 has erts 17.1.4.
+inet_drv() ->
+    rebar3_audit_advisory:parse_otp_advisory(#{
+        ~"ghsa_id" => ~"GHSA-2vvw-vjfq-f59r",
+        ~"cve_id" => ~"CVE-2026-128875",
+        ~"summary" => ~"Heap buffer overflow in inet_drv",
+        ~"severity" => ~"high",
+        ~"html_url" => ~"u",
+        ~"vulnerabilities" => [
+            release(~">= 26.2.5.3", ~""),
+            release(~">= 27.1", ~"27.3.4.21, 28.5.0.10, 29.2"),
+            vuln(~"erts", ~">= 14.2.5.3", ~""),
+            vuln(~"erts", ~">= 15.1", ~"15.2.7.16, 16.4.0.9, 17.2")
+        ]
+    }).
+
+release(Range, Patched) ->
+    #{
+        ~"package" => #{~"ecosystem" => ~"", ~"name" => ~"OTP"},
+        ~"vulnerable_version_range" => Range,
+        ~"patched_versions" => Patched
+    }.
+
+release_fix_overrides_app_typo_test() ->
+    {Vulns, [Note]} = rebar3_audit_otp:check(
+        [{~"erts", ~"17.1.4"}], [inet_drv()], [], {stock, ~"29.2.1"}
+    ),
+    ?assertEqual([], Vulns),
+    ?assertNotEqual(nomatch, binary:match(Note, ~"CVE-2026-128875")),
+    ?assertNotEqual(nomatch, binary:match(Note, ~"OTP 29.2.1")).
+
+unfixed_release_still_reported_test() ->
+    ?assertMatch(
+        {[#{cve_id := ~"CVE-2026-128875"}], []},
+        rebar3_audit_otp:check(
+            [{~"erts", ~"17.1.2"}], [inet_drv()], [], {stock, ~"29.1.3"}
+        )
+    ).
+
+unfixed_old_track_release_test() ->
+    ?assertMatch(
+        {[_], []},
+        rebar3_audit_otp:check(
+            [{~"erts", ~"14.2.5.15"}], [inet_drv()], [], {stock, ~"26.2.5.21"}
+        )
+    ).
+
+patched_install_uses_app_data_test() ->
+    ?assertMatch(
+        {[_], []},
+        rebar3_audit_otp:check(
+            [{~"erts", ~"17.1.4"}], [inet_drv()], [], patched
+        )
+    ).
+
+no_release_entries_test() ->
+    ?assertMatch(
+        {[_], []},
+        rebar3_audit_otp:check(
+            [{~"public_key", ~"1.20.3.2"}],
+            [
+                rebar3_audit_advisory:parse_otp_advisory(#{
+                    ~"ghsa_id" => ~"G",
+                    ~"summary" => ~"s",
+                    ~"html_url" => ~"u",
+                    ~"vulnerabilities" => [
+                        vuln(~"public_key", ~">= 1.11", ~"1.21.10")
+                    ]
+                })
+            ],
+            [],
+            {stock, ~"99.0"}
+        )
+    ).
+
+release_is_read_test() ->
+    ?assertMatch({stock, <<_, _/binary>>}, rebar3_audit_otp:release()).

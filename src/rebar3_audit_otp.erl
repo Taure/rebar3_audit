@@ -1,11 +1,34 @@
 -module(rebar3_audit_otp).
 
--export([installed/1, check/3, affected/3, closure/2]).
+-export([installed/1, release/0, check/4, affected/3, closure/2]).
 
 -type app() :: {Name :: binary(), Vsn :: binary()}.
+-type release() :: {stock, binary()} | patched.
 -type graph() :: #{atom() => {Vsn :: string(), Deps :: [atom()]}}.
 
--export_type([app/0]).
+-export_type([app/0, release/0]).
+
+%% The full OTP version, unless otp_patch_apply has patched single
+%% applications, which it marks by appending `**` to OTP_VERSION. Then
+%% application versions no longer follow from the release.
+-spec release() -> release().
+release() ->
+    File = filename:join([
+        code:root_dir(),
+        "releases",
+        erlang:system_info(otp_release),
+        "OTP_VERSION"
+    ]),
+    case file:read_file(File) of
+        {ok, Bin} ->
+            Vsn = string:trim(Bin),
+            case binary:match(Vsn, ~"**") of
+                nomatch -> {stock, Vsn};
+                _ -> patched
+            end;
+        {error, _} ->
+            patched
+    end.
 
 %% The OTP applications a project runs on: everything reachable from the
 %% given roots through `applications` and `included_applications` in the
@@ -27,17 +50,28 @@ installed(Roots) ->
 closure(Roots, Graph) ->
     lists:sort(sets:to_list(visit(Roots, Graph, sets:new([{version, 2}])))).
 
--spec check([app()], [rebar3_audit_advisory:otp_advisory()], [string()]) ->
-    [map()].
-check(Apps, Advisories, IgnoreIds) ->
+%% Advisories list fixes per application and per OTP release. On a stock
+%% install the two must agree; where they do not, the release is trusted and
+%% the disagreement comes back as a note. erlang/otp advisory data has had
+%% app-level typos (CVE-2026-128875 lists erts 17.2 for a fix shipped in
+%% erts 17.1.3).
+-spec check(
+    [app()], [rebar3_audit_advisory:otp_advisory()], [string()], release()
+) ->
+    {[map()], [binary()]}.
+check(Apps, Advisories, IgnoreIds, Release) ->
     Ignore = [list_to_binary(Id) || Id <- IgnoreIds],
-    [
-        vuln(App, Vsn, Advisory, V)
+    Matches = [
+        {vuln(App, Vsn, Advisory, V), release_fix(Release, Advisory)}
      || #{ghsa_id := Id, vulnerabilities := Vulns} = Advisory <- Advisories,
         not lists:member(Id, Ignore),
         {App, Vsn} <- Apps,
         V <- first_affected(App, Vsn, Vulns)
-    ].
+    ],
+    {
+        [V || {V, none} <- Matches],
+        [note(V, Release, Fix) || {V, {fixed, _} = Fix} <- Matches]
+    }.
 
 %% OTP patches several release tracks at once, so `Patched` lists one fixed
 %% version per track. A version is fixed when it is at or past the fix on its
@@ -102,6 +136,35 @@ first_affected(App, Vsn, Vulns) ->
         true -> [#{ranges => Ranges, patched => Patched}];
         false -> []
     end.
+
+release_fix({stock, Vsn}, #{release := [_ | _] = Entries}) ->
+    Ranges = [R || #{vulnerable_range := R} <- Entries],
+    Patched = lists:usort([P || #{patched_versions := Ps} <- Entries, P <- Ps]),
+    case lists:any(fun(R) -> affected(Vsn, R, Patched) end, Ranges) of
+        true -> none;
+        false -> {fixed, Patched}
+    end;
+release_fix(_Release, _Advisory) ->
+    none.
+
+note(
+    #{cve_id := Cve, ghsa_id := Ghsa, package := App, current_version := Vsn},
+    {stock, Otp},
+    {fixed, Patched}
+) ->
+    Id =
+        case Cve of
+            null -> Ghsa;
+            _ -> Cve
+        end,
+    iolist_to_binary(
+        io_lib:format(
+            "~ts: ~ts ~ts is in the advisory's application range, but OTP ~ts "
+            "is past its release fix (~ts). The advisory data disagrees with "
+            "itself; trusting the release.",
+            [Id, App, Vsn, Otp, join(Patched, ~", ")]
+        )
+    ).
 
 vuln(App, Vsn, Advisory, #{ranges := Ranges, patched := Patched}) ->
     #{
