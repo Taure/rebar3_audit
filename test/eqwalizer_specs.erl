@@ -32,3 +32,12 @@ return `[term()]` whatever list goes in.
 
 -spec 'lists:join'(T, [T]) -> [T].
 'lists:join'(_, _) -> error(eqwalizer_specs).
+
+-spec 'lists:enumerate'(integer(), [T]) -> [{integer(), T}].
+'lists:enumerate'(_, _) -> error(eqwalizer_specs).
+
+-spec 'lists:uniq'([T]) -> [T].
+'lists:uniq'(_) -> error(eqwalizer_specs).
+
+-spec 'lists:uniq'(fun((T) -> term()), [T]) -> [T].
+'lists:uniq'(_, _) -> error(eqwalizer_specs).
