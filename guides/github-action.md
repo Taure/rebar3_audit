@@ -31,8 +31,8 @@ The action:
 | `otp` | `false` | Also audit the OTP applications the project runs on |
 | `reachability` | `false` | Rule out findings whose vulnerable code is unreachable |
 | `lock` | `false` | Fail when a locked version does not satisfy a requirement declared in the dependency tree |
-| `cooldown` | | Fail on locked Hex releases younger than this (`7d`, `2w`, `1mo`) |
-| `base-lock` | | The lock before the change; its releases pass the cooldown |
+| `cooldown` | | Flag locked Hex releases younger than this (`7d`, `2w`, `1mo`); warns, or fails with `base-lock` |
+| `base-lock` | | The lock before the change; its releases pass the cooldown and the rest fail it |
 | `advisory-severity` | | Fail on Hex advisories at or above this severity |
 | `retired` | | Fail on retired Hex releases: `all`, or reasons such as `security,invalid` |
 | `output` | none | Write `json`, `openvex` or `sarif` output to this file |

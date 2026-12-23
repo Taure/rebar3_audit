@@ -37,11 +37,11 @@ inputs:
     required: false
     default: "false"
   cooldown:
-    description: Fail on locked Hex releases younger than this (7d, 2w, 1mo)
+    description: Flag locked Hex releases younger than this (7d, 2w, 1mo); warns, or fails with base-lock
     required: false
     default: ""
   base-lock:
-    description: The lock before the change; its releases pass the cooldown
+    description: The lock before the change; its releases pass the cooldown and the rest fail it
     required: false
     default: ""
   advisory-severity:
