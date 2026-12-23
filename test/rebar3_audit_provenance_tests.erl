@@ -279,6 +279,65 @@ github_repo_test() ->
     ?assertEqual(none, Repo(#{~"Evil" => ~"https://github.com.evil.io/a/b"})),
     ?assertEqual(none, rebar3_audit_provenance:github_repo(#{~"meta" => #{}})).
 
+judge_malformed_test() ->
+    Malformed = update_envelope(fun(E) -> E#{~"payload" := null} end, bundle()),
+    BadCert = update_cert(~"!!!", bundle()),
+    ?assertMatch(
+        {invalid, {malformed_bundle, _}},
+        rebar3_audit_provenance:judge([Malformed], expected(), root())
+    ),
+    ?assertMatch(
+        {invalid, {malformed_bundle, _}},
+        rebar3_audit_provenance:judge([BadCert], expected(), root())
+    ),
+    ?assertMatch(
+        {verified, _},
+        rebar3_audit_provenance:judge([BadCert, bundle()], expected(), root())
+    ).
+
+judge_unsupported_test() ->
+    #{~"verificationMaterial" := VM} = Bundle = bundle(),
+    #{~"tlogEntries" := [Entry]} = VM,
+    TwoEntries = Bundle#{
+        ~"verificationMaterial" := VM#{~"tlogEntries" := [Entry, Entry]}
+    },
+    ?assertEqual(
+        {unsupported, unsupported_bundle},
+        rebar3_audit_provenance:judge([TwoEntries, 42], expected(), root())
+    ).
+
+judge_invalid_beats_unsupported_test() ->
+    Other = (expected())#{digest := binary:copy(~"0", 64)},
+    ?assertEqual(
+        {invalid, subject_mismatch},
+        rebar3_audit_provenance:judge(
+            [#{~"mediaType" => ~"x"}, bundle()], Other, root()
+        )
+    ).
+
+payload_type_test() ->
+    Bundle = update_envelope(
+        fun(E) -> E#{~"payloadType" := ~"text/plain"} end, bundle()
+    ),
+    ?assertEqual({error, unsupported_bundle}, verify(Bundle)).
+
+negative_index_test() ->
+    Bundle = update_proof(fun(P) -> P#{~"logIndex" := ~"-1"} end, bundle()),
+    ?assertEqual({error, bad_inclusion_proof}, verify(Bundle)).
+
+dot_repo_test() ->
+    Repo = fun(Url) ->
+        rebar3_audit_provenance:github_repo(#{
+            ~"meta" => #{~"links" => #{~"S" => Url}}
+        })
+    end,
+    ?assertEqual(none, Repo(~"https://github.com/../..")),
+    ?assertEqual(none, Repo(~"https://github.com/a/.hidden")),
+    ?assertEqual({ok, ~"a/b.c"}, Repo(~"https://github.com/a/b.c")).
+
+update_cert(B64, #{~"verificationMaterial" := VM} = B) ->
+    B#{~"verificationMaterial" := VM#{~"certificate" := #{~"rawBytes" => B64}}}.
+
 update_envelope(Fun, #{~"dsseEnvelope" := E} = B) ->
     B#{~"dsseEnvelope" := Fun(E)}.
 

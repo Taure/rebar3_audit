@@ -31,20 +31,31 @@ plugin:
 | verified | An attestation verified. The report shows the workflow that signed it | no |
 | unattested | No attestation for this checksum, or no GitHub repository to look in | no |
 | invalid | An attestation exists and none verifies | yes |
-| unchecked | Hex or GitHub could not be reached | no |
+| unchecked | Hex or GitHub could not be reached, or the attestation is in a format this version cannot verify (for example Rekor v2 entries) | no |
 
 An unattested dependency is the normal case today and is only listed. An
 invalid one means the tarball, the attestation or the repository do not match,
 which is worth stopping for.
 
+A malformed attestation counts as invalid for that one dependency; it never
+aborts the audit.
+
 `--format json` adds a `provenance` list with `package`, `version`, `status`,
-`repository` and `detail` for each dependency.
+`repository`, `repository_source` (`hex_publish` or `package_link`) and
+`detail` for each dependency.
 
 ## Limits
 
 - **The repository comes from Hex.** A verified result proves the tarball was
   built in the repository Hex names for the package. It does not prove that
-  repository is the right one. Check the repository in the report.
+  repository is the right one. Check the repository in the report. One named
+  only by the package's links is marked as such: anyone who can edit the
+  package metadata chooses it.
+- **Unattested does not fail.** A maintainer account that publishes an
+  unattested release, or points the package at a repository without
+  attestations, gets `unattested`, even if earlier versions verified.
+- **Any workflow in the repository counts.** The signing workflow and ref are
+  shown but not pinned; a workflow on any branch of that repository can sign.
 - **Certificate transparency is not checked.** The signed certificate
   timestamps in the Fulcio certificate are not verified; the Rekor entry is.
 - **The trusted root is a snapshot.** It is the Sigstore public-good root at

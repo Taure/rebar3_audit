@@ -27,6 +27,7 @@ Certificate transparency (SCT) proofs in the certificate are not checked.
 -endif.
 
 -define(BUNDLE_V03, ~"application/vnd.dev.sigstore.bundle.v0.3+json").
+-define(IN_TOTO, ~"application/vnd.in-toto+json").
 -define(STATEMENT, ~"https://in-toto.io/Statement/v1").
 -define(SLSA, ~"https://slsa.dev/provenance/v1").
 -define(GITHUB_ISSUER, ~"https://token.actions.githubusercontent.com").
@@ -51,6 +52,7 @@ Certificate transparency (SCT) proofs in the certificate are not checked.
     version := binary(),
     status := status(),
     repository := binary() | null,
+    repository_source := hex_publish | package_link | null,
     detail := binary()
 }.
 -export_type([expected/0, result/0, finding/0]).
@@ -67,7 +69,7 @@ in the package metadata. Attestations are read from that repository.
     [finding()].
 check(Deps, Token, Root) ->
     [
-        check_dep(Pkg, Vsn, string:lowercase(Sum), Token, Root)
+        check_dep(Pkg, Vsn, lower(Sum), Token, Root)
      || {Pkg, Vsn, Sum} <- Deps
     ].
 
@@ -75,15 +77,16 @@ check_dep(Pkg, Vsn, Digest, Token, Root) ->
     Base = #{
         package => list_to_binary(Pkg),
         version => list_to_binary(Vsn),
-        repository => null
+        repository => null,
+        repository_source => null
     },
     maybe
         {ok, Release} ?=
             get_json(hex_api(["packages/", Pkg, "/releases/", Vsn]), []),
-        {ok, Repo} ?= repository(Pkg, Release),
+        {ok, Repo, Source} ?= repository(Pkg, Release),
         {ok, Bundles} ?= attestations(Repo, Digest, Token),
         finding(
-            Base#{repository := Repo},
+            Base#{repository := Repo, repository_source := Source},
             judge(Bundles, #{digest => Digest, repository => Repo}, Root)
         )
     else
@@ -104,31 +107,62 @@ finding(F, {verified, #{signer := Signer}}) ->
 finding(F, unattested) ->
     F#{status => unattested, detail => ~"no attestation for this checksum"};
 finding(F, {invalid, Reason}) ->
-    F#{status => invalid, detail => text(io_lib:format("~tp", [Reason]))}.
+    F#{status => invalid, detail => text(io_lib:format("~tp", [Reason]))};
+finding(F, {unsupported, Reason}) ->
+    F#{
+        status => unchecked,
+        detail => text(
+            io_lib:format("unsupported attestation format: ~tp", [Reason])
+        )
+    }.
 
--doc "The first bundle that verifies wins; a digest with none is unattested.".
--spec judge([map()], expected(), map()) ->
-    {verified, result()} | unattested | {invalid, term()}.
+-doc """
+The first bundle that verifies wins. A digest with no bundle is unattested.
+Otherwise a bundle that failed verification makes it invalid, and bundles
+in a format this verifier does not handle leave it unsupported.
+""".
+-spec judge([term()], expected(), map()) ->
+    {verified, result()}
+    | unattested
+    | {invalid, term()}
+    | {unsupported, term()}.
 judge([], _, _) ->
     unattested;
 judge(Bundles, Expected, Root) ->
-    Results = [verify(B, Expected, Root) || B <- Bundles],
-    case [R || {ok, R} <- Results] of
-        [R | _] -> {verified, R};
-        [] -> first_error(Results)
+    Results = [safe_verify(B, Expected, Root) || B <- Bundles],
+    Verified = [R || {ok, R} <- Results],
+    Invalid = [E || {error, E} <- Results, not is_unsupported(E)],
+    Unsupported = [E || {error, E} <- Results, is_unsupported(E)],
+    case {Verified, Invalid, Unsupported} of
+        {[R | _], _, _} -> {verified, R};
+        {[], [E | _], _} -> {invalid, E};
+        {[], [], [E | _]} -> {unsupported, E}
     end.
 
-first_error([{error, E} | _]) -> {invalid, E};
-first_error([_ | Rest]) -> first_error(Rest).
+%% A bundle is attacker-controlled JSON. Whatever it does to the verifier,
+%% it fails as that one bundle and never aborts the audit.
+safe_verify(Bundle, Expected, Root) when is_map(Bundle) ->
+    try
+        verify(Bundle, Expected, Root)
+    catch
+        error:Reason -> {error, {malformed_bundle, Reason}}
+    end;
+safe_verify(_, _, _) ->
+    {error, unsupported_bundle}.
+
+is_unsupported(unsupported_bundle) -> true;
+is_unsupported(unsupported_tlog_entry) -> true;
+is_unsupported(_) -> false.
 
 repository(Pkg, Release) ->
     case published_from(Release) of
         {ok, Repo} ->
-            {ok, Repo};
+            {ok, Repo, hex_publish};
         none ->
             maybe
                 {ok, Package} ?= get_json(hex_api(["packages/", Pkg]), []),
-                github_repo(Package)
+                {ok, Repo} ?= github_repo(Package),
+                {ok, Repo, package_link}
             end
     end.
 
@@ -151,7 +185,7 @@ github_repo(#{~"meta" := #{~"links" := Links}}) when is_map(Links) ->
         {match, [Owner, Name]} <- [
             re:run(
                 Url,
-                ~"^https?://(?:www\\.)?github\\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\\.git)?(?:[/#?].*)?$",
+                ~"^https?://(?:www\\.)?github\\.com/([A-Za-z0-9_-][A-Za-z0-9_.-]*)/([A-Za-z0-9_-][A-Za-z0-9_.-]*?)(?:\\.git)?(?:[/#?].*)?$",
                 [{capture, all_but_first, binary}]
             )
         ],
@@ -194,7 +228,11 @@ get_json(Url, Headers) ->
     HttpOpts = [{ssl, rebar3_audit_advisory:ssl_opts()}, {timeout, 30000}],
     case httpc:request(get, Request, HttpOpts, [{body_format, binary}]) of
         {ok, {{_, 200, _}, _, Body}} when is_binary(Body) ->
-            {ok, json:decode(Body)};
+            try
+                {ok, json:decode(Body)}
+            catch
+                error:_ -> {error, {not_json, Url}}
+            end;
         {ok, {{_, Status, _}, _, _}} ->
             {error, {http, Status}};
         {error, _} = Error ->
@@ -245,7 +283,7 @@ verify(
         },
         ~"dsseEnvelope" := #{
             ~"payload" := PayloadB64,
-            ~"payloadType" := PayloadType,
+            ~"payloadType" := ?IN_TOTO = PayloadType,
             ~"signatures" := [#{~"sig" := SigB64}]
         }
     },
@@ -260,8 +298,9 @@ verify(
         ok ?= body(Entry, Payload, Sig, CertDer),
         {ok, Cert} ?= chain(CertDer, Time, Root),
         ok ?= dsse(PayloadType, Payload, Sig, Cert),
+        {ok, Result} ?= identity(Cert, Expected, Time),
         ok ?= statement(Payload, Expected),
-        identity(Cert, Expected, Time)
+        {ok, Result}
     end;
 verify(_, _, _) ->
     {error, unsupported_bundle}.
@@ -339,7 +378,7 @@ inclusion(
     Leaf = crypto:hash(sha256, <<0, Body/binary>>),
     Path = [base64:decode(H) || H <- Hashes],
     maybe
-        ok ?= check(Index < Size, bad_inclusion_proof),
+        ok ?= check(Index >= 0 andalso Index < Size, bad_inclusion_proof),
         ok ?=
             check(
                 merkle_root(Index, Size - 1, Leaf, Path) =:= {ok, RootHash},
@@ -581,7 +620,7 @@ statement(Payload, #{digest := Digest}) ->
                 lists:any(
                     fun
                         (#{~"digest" := #{~"sha256" := D}}) when is_binary(D) ->
-                            string:lowercase(D) =:= string:lowercase(Digest);
+                            lower(D) =:= lower(Digest);
                         (_) ->
                             false
                     end,
@@ -608,7 +647,7 @@ identity(Cert, #{repository := Repo}, Time) ->
         ok ?=
             check(
                 is_binary(Source) andalso
-                    string:lowercase(Source) =:= string:lowercase(Want),
+                    lower(Source) =:= lower(Want),
                 {repository_mismatch, Source}
             ),
         {ok, #{
@@ -655,6 +694,18 @@ spki(Der) ->
 
 hex(Bin) ->
     binary:encode_hex(Bin, lowercase).
+
+%% ASCII only: Unicode case folding would map the Kelvin sign to k.
+lower(Bin) ->
+    <<
+        <<
+            (case C of
+                _ when C >= $A, C =< $Z -> C + 32;
+                _ -> C
+            end)
+        >>
+     || <<C>> <= Bin
+    >>.
 
 check(true, _) -> ok;
 check(false, Reason) -> {error, Reason}.

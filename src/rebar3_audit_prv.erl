@@ -509,8 +509,16 @@ report_provenance(Findings) ->
         length(Verified), length(Findings)
     ]),
     [
-        rebar_api:info("  ✓ ~ts ~ts built in ~ts by ~ts", [P, V, R, D])
-     || #{package := P, version := V, repository := R, detail := D} <- Verified
+        rebar_api:info("  ✓ ~ts ~ts built in ~ts~ts by ~ts", [
+            P, V, R, source_note(Source), D
+        ])
+     || #{
+            package := P,
+            version := V,
+            repository := R,
+            repository_source := Source,
+            detail := D
+        } <- Verified
     ],
     [
         rebar_api:warn("  ✗ ~ts ~ts does not verify: ~ts", [P, V, D])
@@ -530,6 +538,11 @@ report_provenance(Findings) ->
                 lists:join(", ", Unattested)
             ])
     end.
+
+%% Hex records the repository of a Workload Identity publish; a package
+%% link is whatever the maintainer typed.
+source_note(package_link) -> " (named by the package's links)";
+source_note(_) -> "".
 
 report(Vulns, _Scanned, "openvex", Args, State) ->
     Product =
