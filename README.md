@@ -21,14 +21,14 @@ $ rebar3 audit
 Fetching advisories from GitHub Advisory Database...
 
 ╔══════════════════════════════════════════════════════════╗
-║  1 vulnerability  found in 2 dependencies  ║
+║  1 vulnerability found in 2 dependencies                 ║
 ╚══════════════════════════════════════════════════════════╝
 
   🟡 MEDIUM   jose (1.11.5)
   │ erlang-jose vulnerable to denial of service via large p2c value
   │ Advisory:   GHSA-9mg4-v392-8j68 (CVE-2023-50966)
   │ Vulnerable: < 1.11.7
-  │ Fix:        No fix available
+  │ Fix:        Upgrade to 1.11.7
   │ URL:        https://github.com/advisories/GHSA-9mg4-v392-8j68
   │
 Found 1 known vulnerability

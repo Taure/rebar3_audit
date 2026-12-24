@@ -260,3 +260,16 @@ config_ignores_test() ->
         )
     ),
     ?assertEqual([], rebar3_audit_prv:config_ignores(state([]))).
+
+banner_width_test_() ->
+    Width = string:length(
+        "╔══════════════════════════════════════════════════════════╗"
+    ),
+    [
+        ?_assertEqual(Width, string:length(rebar3_audit_prv:banner(1, 2))),
+        ?_assertEqual(Width, string:length(rebar3_audit_prv:banner(12, 140))),
+        ?_assertEqual(
+            <<"║  1 vulnerability found in 2 dependencies"/utf8>>,
+            string:trim(rebar3_audit_prv:banner(1, 2), trailing, " ║")
+        )
+    ].

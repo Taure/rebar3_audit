@@ -3,7 +3,9 @@
 -export([fetch/1, fetch_otp/1, headers/1, ssl_opts/0]).
 
 -ifdef(TEST).
--export([next_url/1, rate_limit/4, decide/6, parse_otp_advisory/1]).
+-export([
+    next_url/1, rate_limit/4, decide/6, parse_advisory/1, parse_otp_advisory/1
+]).
 -endif.
 
 -define(API_HOST, "https://api.github.com/").
@@ -284,8 +286,8 @@ parse_vulnerability(
 ) ->
     Patched =
         case maps:get(<<"first_patched_version">>, Vuln, null) of
-            null -> null;
-            #{<<"identifier">> := V} -> V;
+            V when is_binary(V), V =/= <<>> -> V;
+            #{<<"identifier">> := V} when is_binary(V) -> V;
             _ -> null
         end,
     #{

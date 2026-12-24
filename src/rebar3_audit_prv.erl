@@ -4,6 +4,7 @@
 
 -ifdef(TEST).
 -export([
+    banner/2,
     lock_enabled/2,
     json_extra/1,
     violations/1,
@@ -1133,18 +1134,22 @@ report(Vulns, Scanned, _Human) ->
     rebar_api:warn(
         "~n╔══════════════════════════════════════════════════════════╗", []
     ),
-    rebar_api:warn("║  ~b ~s found in ~b dependencies  ║", [
-        length(Vulns),
-        case length(Vulns) of
-            1 -> "vulnerability ";
-            _ -> "vulnerabilities"
-        end,
-        Scanned
-    ]),
+    rebar_api:warn("~ts", [banner(length(Vulns), Scanned)]),
     rebar_api:warn(
         "╚══════════════════════════════════════════════════════════╝~n", []
     ),
     lists:foreach(fun report_vuln/1, Vulns).
+
+banner(Count, Scanned) ->
+    Noun =
+        case Count of
+            1 -> "vulnerability";
+            _ -> "vulnerabilities"
+        end,
+    Text = io_lib:format("  ~b ~s found in ~b dependencies", [
+        Count, Noun, Scanned
+    ]),
+    unicode:characters_to_binary(["║", string:pad(Text, 58), "║"]).
 
 report_reachability(#{reachability := #{verdict := Verdict, detail := Detail}}) ->
     rebar_api:warn("  │ Reachable:  ~ts. ~ts", [
