@@ -143,3 +143,33 @@ authenticated_rate_limit_message_test() ->
         rebar3_audit_prv:format_error({fetch_failed, {rate_limited, true, 600}})
     ),
     ?assertNotEqual(nomatch, string:find(Message, "600 seconds")).
+
+api_advisory(Patched) ->
+    #{
+        ~"ghsa_id" => ~"GHSA-9mg4-v392-8j68",
+        ~"summary" => ~"s",
+        ~"severity" => ~"medium",
+        ~"html_url" => ~"https://github.com/advisories/GHSA-9mg4-v392-8j68",
+        ~"vulnerabilities" => [
+            #{
+                ~"package" => #{~"ecosystem" => ~"erlang", ~"name" => ~"jose"},
+                ~"vulnerable_version_range" => ~"< 1.11.7",
+                ~"first_patched_version" => Patched
+            }
+        ]
+    }.
+
+patched(Patched) ->
+    #{vulnerabilities := [#{patched_version := V}]} =
+        rebar3_audit_advisory:parse_advisory(api_advisory(Patched)),
+    V.
+
+patched_version_test_() ->
+    [
+        {"global advisories API gives a string",
+            ?_assertEqual(~"1.11.7", patched(~"1.11.7"))},
+        {"repository advisories give an identifier map",
+            ?_assertEqual(~"1.11.7", patched(#{~"identifier" => ~"1.11.7"}))},
+        {"no fix yet", ?_assertEqual(null, patched(null))},
+        {"empty string is no fix", ?_assertEqual(null, patched(~""))}
+    ].
