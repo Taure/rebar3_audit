@@ -4,7 +4,8 @@
 [GitHub Advisory Database](https://github.com/advisories) for known
 security vulnerabilities in the Hex/Erlang ecosystem. It can also check the
 OTP applications the project runs on, rule out findings whose vulnerable code
-is unreachable, and write the result as an OpenVEX document.
+is unreachable, verify Hex build provenance, and write the result as OpenVEX
+or SARIF.
 
 ## Installation
 
@@ -12,7 +13,7 @@ Add `rebar3_audit` to your `project_plugins` in `rebar.config`:
 
 ```erlang
 {project_plugins, [
-    {rebar3_audit, "~> 0.4"}
+    {rebar3_audit, "~> 0.10"}
 ]}.
 ```
 
@@ -27,7 +28,8 @@ This will:
 1. Read your `rebar.lock` to discover Hex dependencies
 2. Fetch all Erlang ecosystem advisories from GitHub
 3. Match your dependency versions against known vulnerable ranges
-4. Report any findings and exit with code 1 if vulnerabilities are found
+4. Report any findings and exit with code 1 when a vulnerability or another
+   enabled check fails
 
 ### Clean output
 
@@ -83,14 +85,16 @@ rebar3 audit --format json
 # OpenVEX document (implies --reachability)
 rebar3 audit --format openvex
 
-# SARIF 2.1.0 for GitHub code scanning: only the findings that fail
+# SARIF 2.1.0 for GitHub code scanning, including policy warnings
 rebar3 audit --format sarif --output audit.sarif
 ```
 
 The JSON format outputs a single object with `vulnerabilities` (array) and
-`dependencies_scanned` (integer). This is used by
-[erlang-ci](https://github.com/Taure/erlang-ci) to render PR summary comments.
-The schema is in the [security workflow guide](security-workflow.md).
+`dependencies_scanned` (integer), plus conditional provenance, lock and policy
+data. This is used by [erlang-ci](https://github.com/Taure/erlang-ci) to render
+PR summary comments. The schema is in the
+[security workflow guide](security-workflow.md). SARIF contains failing
+findings and non-failing Hex-policy warnings.
 
 ### `--output`: write to a file
 
@@ -99,8 +103,8 @@ rebar3 audit --format json --output audit.json
 rebar3 audit --otp --format openvex -o audit.vex.json
 ```
 
-Writes `json` or `openvex` output to the file instead of stdout. The exit code
-is the same.
+Writes `json`, `openvex` or `sarif` output to the file instead of stdout. The
+exit code is the same.
 
 ### `--ignore`: skip specific advisories
 
@@ -172,6 +176,18 @@ apps, dependencies or config refers to the vulnerable code. Findings nothing
 can reach are reported with the reason and do not fail the audit. Anything the
 analysis cannot settle still fails it. See [Reachability and VEX](reachability.md).
 
+### `--provenance`: verify Hex build attestations
+
+```bash
+rebar3 audit --provenance
+```
+
+Verifies the build provenance attestations of Hex dependencies against the
+Sigstore trusted root. An attestation that exists but does not verify fails the
+audit; an unpinned dependency without one does not. A dependency pinned to a
+repository in `rebar.config` must have a verified attestation. See
+[Provenance](provenance.md) for pinning and verification limits.
+
 ### `--lock`: check the lock against every requirement
 
 rebar3 takes the shallowest declaration of a dependency and ignores deeper
@@ -225,8 +241,9 @@ Or in `rebar.config`, where flags override it:
 Packages from a private Hex organisation are looked up in that
 organisation's repo with the credentials rebar3 uses for it; reading the
 Hex API there takes a key with `api:read` (`rebar3 hex user auth`, or
-`HEX_API_KEY`). See the README for the details and for how each policy maps
-to Hex's semantics.
+`HEX_API_KEY`). See [private packages](reference.md#private-packages) for the
+credentials and [Hex policies](reference.md#hex-policies) for how each policy
+maps to Hex's semantics.
 
 ### `--product`: name the product in OpenVEX
 
@@ -257,5 +274,10 @@ Defaults to `pkg:hex/<first app>@<vsn>`.
    the configured `--level` threshold
 5. **Reachability**: with `--reachability`, compiles the project and rules
    out findings whose vulnerable code nothing references
-6. **Reporting**: outputs results in human, JSON or OpenVEX format and exits
-   with code 1 if any finding still fails the audit
+6. **Additional checks**: verifies provenance with `--provenance`, lock
+   consistency with `--lock`, and any configured Hex policies
+7. **Reporting**: outputs results in human, JSON, OpenVEX or SARIF format and
+   exits with code 1 for a failing vulnerability, provenance verification
+   failure, lock violation or failing Hex-policy finding. Ignored,
+   below-threshold and unreachable vulnerabilities, and non-failing policy
+   warnings, do not fail the audit

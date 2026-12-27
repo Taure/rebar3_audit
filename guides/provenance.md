@@ -41,8 +41,8 @@ A malformed attestation counts as invalid for that one dependency; it never
 aborts the audit.
 
 `--format json` adds a `provenance` list with `package`, `version`, `status`,
-`repository`, `repository_source` (`hex_publish` or `package_link`) and
-`detail` for each dependency.
+`repository`, `repository_source` (`pinned`, `hex_publish`, `package_link` or
+`null`) and `detail` for each dependency.
 
 ## Pinning packages
 
