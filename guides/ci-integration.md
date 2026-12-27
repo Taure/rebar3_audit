@@ -24,7 +24,7 @@ permissions:
 
 jobs:
   ci:
-    uses: Taure/erlang-ci/.github/workflows/ci.yml@v2.6.3
+    uses: Taure/erlang-ci/.github/workflows/ci.yml@v2.17.0
     with:
       otp-version: '29'
       enable-audit: true
@@ -36,8 +36,17 @@ This gives you:
 - A PR comment summarizing audit results (updated on re-runs, never duplicated)
 - Configurable severity threshold via `audit-level`
 
-The erlang-ci audit job checks Hex dependencies. It does not pass `--otp` or
-`--reachability`; for those, add the step from
+The erlang-ci audit job checks Hex dependencies by default. Its native audit
+inputs enable the other checks:
+
+- `audit-otp: true` also checks the OTP installed for the job.
+- `audit-otp-version: '29.1.3'` audits that exact OTP release instead of the
+  installed one and implies `audit-otp`.
+- `audit-reachability: true` rules out findings whose vulnerable code is
+  unreachable.
+- `audit-provenance: true` verifies Hex build provenance attestations.
+
+For OpenVEX output, add the step from
 [Auditing OTP and writing VEX](#auditing-otp-and-writing-vex).
 
 ### Severity threshold
@@ -48,7 +57,7 @@ critical:
 ```yaml
 jobs:
   ci:
-    uses: Taure/erlang-ci/.github/workflows/ci.yml@v2.6.3
+    uses: Taure/erlang-ci/.github/workflows/ci.yml@v2.17.0
     with:
       otp-version: '29'
       enable-audit: true
@@ -57,14 +66,14 @@ jobs:
 
 ### Combined with SBOM scanning
 
-For defense in depth, enable both audit and SBOM scanning. They use different
-vulnerability databases (GitHub Advisory Database vs Grype/NVD) and catch
-different things:
+For defense in depth, enable both audit and SBOM scanning. The audit matches
+Erlang advisories directly; Trivy independently scans the generated CycloneDX
+SBOM with its own detection and vulnerability feeds:
 
 ```yaml
 jobs:
   ci:
-    uses: Taure/erlang-ci/.github/workflows/ci.yml@v2.6.3
+    uses: Taure/erlang-ci/.github/workflows/ci.yml@v2.17.0
     with:
       otp-version: '29'
       enable-audit: true
@@ -73,14 +82,15 @@ jobs:
 ```
 
 Both results appear in a single PR comment: audit findings in one section,
-SBOM scan findings in another.
+SBOM scan findings in another. Trivy fails on new `HIGH` or `CRITICAL` findings
+by default.
 
 ### Full security pipeline
 
 ```yaml
 jobs:
   ci:
-    uses: Taure/erlang-ci/.github/workflows/ci.yml@v2.6.3
+    uses: Taure/erlang-ci/.github/workflows/ci.yml@v2.17.0
     with:
       otp-version: '29'
       enable-audit: true
@@ -94,7 +104,7 @@ This gives you three layers of vulnerability detection:
 | Layer | Tool | Database | Output |
 |-------|------|----------|--------|
 | Audit | `rebar3_audit` | GitHub Advisory Database | PR comment + check |
-| SBOM Scan | Grype | NVD + multiple feeds | PR comment + check |
+| SBOM Scan | Trivy | Trivy vulnerability feeds | PR comment + check |
 | Dependency Submission | GitHub Dependabot | GitHub Advisory Database | Security tab alerts |
 
 Dependency submission and audit use the same database but do different jobs.
@@ -156,10 +166,14 @@ release it describes.
 ```yaml
 - name: Audit dependencies
   id: audit
-  run: |
-    output=$(rebar3 audit --format json 2>&1)
-    # Parse and use the JSON output...
+  run: rebar3 audit --format json --output audit.json
+- name: Process audit results
+  if: always()
+  run: jq '.vulnerabilities' audit.json
 ```
+
+`--output` keeps rebar3's log messages out of the JSON file. The processing
+step still runs when the audit exits non-zero.
 
 ## Pre-push hook
 

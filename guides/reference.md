@@ -142,7 +142,7 @@ subject digest and source repository.
 
 ```
 ===> Provenance: 1 of 2 Hex dependencies verified.
-===>   ✓ rebar3_audit 0.5.2 built in Taure/rebar3_audit by https://github.com/Taure/erlang-ci/.github/workflows/hex-provenance.yml@refs/tags/v2.9.0
+===>   ✓ rebar3_audit 0.10.4 built in Taure/rebar3_audit by https://github.com/Taure/erlang-ci/.github/workflows/hex-provenance.yml@refs/tags/v2.17.0
 ===>   No attestation: telemetry
 ```
 
@@ -236,7 +236,7 @@ A locked package whose registry entry cannot be read fails the check
 clean. hex.pm allows 100 API requests a minute; one request is made per
 locked package, plus one per changed package when `--base-lock` is used.
 
-#### Private packages
+### Private packages
 
 Each package is looked up in the Hex repo rebar3 resolved it from.
 `rebar.lock` does not record the repo, but rebar3 keeps it with each fetched
@@ -266,16 +266,17 @@ fails as not audited, with a message saying what to configure.
 
 ### SARIF
 
-`--format sarif` writes the findings that fail the audit as
-[SARIF 2.1.0](https://docs.oasis-open.org/sarif/sarif/v2.1.0/sarif-v2.1.0.html),
+`--format sarif` writes findings that fail the audit and non-failing Hex-policy
+warnings as [SARIF 2.1.0](https://docs.oasis-open.org/sarif/sarif/v2.1.0/sarif-v2.1.0.html),
 laid out like `mix hex.audit --format sarif`: advisory ids as rule ids with
 a `security-severity` score (critical 9.5, high 8.0, medium 5.5, low 3.0),
 retirements as `HEX0001` to `HEX0005`, and each result pointing at the
 package's line in `rebar.lock`. Lock violations, cooldown, provenance and
 lookup failures use `AUDIT0001` to `AUDIT0004`. A cooldown result is an
-`error` with `--base-lock` and a `warning` without one. Findings that do
-not fail (ignored, below `--level`, unreachable) are left out, so code
-scanning closes their alerts. The exit code is the same as with the human format.
+`error` with `--base-lock` and a `warning` without one. Ignored findings,
+vulnerabilities below `--level`, and unreachable findings are left out, so code
+scanning closes their alerts. Policy warnings remain in the report but do not
+fail the audit; the exit code is otherwise the same as with the human format.
 
 ## Example output
 
@@ -310,16 +311,23 @@ scanning closes their alerts. The exit code is the same as with the human format
 ```yaml
 jobs:
   ci:
-    uses: Taure/erlang-ci/.github/workflows/ci.yml@v2.14.5
+    uses: Taure/erlang-ci/.github/workflows/ci.yml@v2.17.0
     with:
       otp-version: '29'
       enable-audit: true
       audit-level: 'low'        # Fail on all severities (default)
+      audit-otp: true
+      audit-reachability: true
+      audit-provenance: true
+      # Audit a different shipped OTP instead; implies audit-otp
+      # audit-otp-version: '29.1.3'
 ```
 
 This gives you a PR comment with audit results, updated on re-runs. The
-erlang-ci audit job checks Hex dependencies only; add a custom step for
-`--otp` and `--reachability`.
+erlang-ci audit job checks Hex dependencies by default. `audit-otp` also checks
+the OTP installed for the job; `audit-otp-version` names a different exact OTP
+release to audit and implies `audit-otp`. `audit-reachability` rules out
+unreachable findings, and `audit-provenance` verifies Hex build attestations.
 
 ### GitHub code scanning
 
@@ -391,8 +399,10 @@ submission to watch what you shipped, `rebar3 audit` to gate the build.
    dependency declares for it
 7. With a Hex policy, looks up each locked Hex release in the Hex repo it
    came from and checks its age, retirement and advisories
-8. Reports findings and exits with code 1 if any reachable or undecided
-   finding, lock violation or policy finding remains
+8. With `--provenance` or provenance pins, verifies Hex build attestations
+9. Reports findings and exits with code 1 for a failing vulnerability,
+   provenance verification failure, lock violation or failing Hex-policy
+   finding. Non-failing policy warnings do not affect the exit code
 
 ## Requirements
 
@@ -408,7 +418,7 @@ CI rebuilt the tarball from the tag and got the same sha256 that Hex serves
 and `rebar.lock` records:
 
 ```bash
-curl -sO https://repo.hex.pm/tarballs/rebar3_audit-0.5.2.tar
-gh attestation verify rebar3_audit-0.5.2.tar --repo Taure/rebar3_audit \
+curl -sO https://repo.hex.pm/tarballs/rebar3_audit-0.10.4.tar
+gh attestation verify rebar3_audit-0.10.4.tar --repo Taure/rebar3_audit \
   --signer-workflow Taure/erlang-ci/.github/workflows/hex-provenance.yml
 ```

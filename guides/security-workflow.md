@@ -17,7 +17,7 @@ and detection methods:
 ┌───────────────────────▼─────────────────────────┐
 │                  Pull Request                    │
 │  rebar3_audit → GitHub Advisory DB              │
-│  rebar3_sbom + Grype → NVD + multiple feeds     │
+│  rebar3_sbom + Trivy → vulnerability feeds      │
 │  Results posted as unified PR comment           │
 └───────────────────────┬─────────────────────────┘
                         │
@@ -42,7 +42,7 @@ and detection methods:
 %% rebar.config
 {project_plugins, [
     erlfmt,
-    rebar3_audit,
+    {rebar3_audit, "~> 0.10"},
     rebar3_sbom
 ]}.
 ```
@@ -66,7 +66,7 @@ permissions:
 
 jobs:
   ci:
-    uses: Taure/erlang-ci/.github/workflows/ci.yml@v2.6.3
+    uses: Taure/erlang-ci/.github/workflows/ci.yml@v2.17.0
     with:
       otp-version: '29'
       enable-audit: true
@@ -83,10 +83,9 @@ advisories filed under the `erlang` ecosystem. With `--otp` it also checks the
 OTP applications you run against the erlang/otp repository advisories, which
 no other layer here sees.
 
-**SBOM + Grype** generates a CycloneDX bill of materials and scans it against
-NVD and other vulnerability feeds. Grype uses CPE matching which can catch
-vulnerabilities reported against the upstream C/C++ libraries that NIFs wrap,
-not just Hex-level advisories.
+**SBOM + Trivy** generates a CycloneDX bill of materials and scans it with
+Trivy's vulnerability detection and feeds. erlang-ci fails the scan on new
+high- and critical-severity findings by default.
 
 **Dependency Submission** feeds your dependency graph to GitHub, enabling
 Dependabot alerts. This provides continuous monitoring: when a new advisory
@@ -130,11 +129,12 @@ For projects where some low-severity findings are acceptable:
 ```yaml
 jobs:
   ci:
-    uses: Taure/erlang-ci/.github/workflows/ci.yml@v2.6.3
+    uses: Taure/erlang-ci/.github/workflows/ci.yml@v2.17.0
     with:
       enable-audit: true
       audit-level: 'high'      # Block high + critical
-      enable-sbom-scan: true    # Grype blocks high + critical by default
+      enable-sbom: true
+      enable-sbom-scan: true    # Trivy blocks high + critical by default
 ```
 
 ## JSON output schema
@@ -180,6 +180,18 @@ Fields:
 | `summary` | string | Advisory description |
 | `url` | string | Link to the full advisory |
 | `reachability` | object | Only with `--reachability`. `verdict` is `reachable`, `not_reachable`, `unknown` or `no_data`; `detail` says why |
+
+`vulnerabilities` and `dependencies_scanned` are always present. These
+additional top-level fields appear only when their checks run:
+
+| Field | Enabled by | Contents |
+|-------|------------|----------|
+| `provenance` | `--provenance` or provenance pins | Array of per-dependency `package`, `version`, `status`, `repository`, `repository_source` and `detail` results |
+| `lock` | `--lock` or `{lock, true}` | Object with `violations` and `unchecked` arrays |
+| `policy` | A Hex policy | Object with failing `findings`, non-failing `warnings`, and `ignored` arrays |
+
+See [Provenance](provenance.md) for provenance statuses and repository sources,
+and [Reference](reference.md#lock-consistency) for lock result semantics.
 
 This schema is consumed by [erlang-ci](https://github.com/Taure/erlang-ci)
 to render PR summary comments.
