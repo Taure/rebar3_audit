@@ -77,7 +77,7 @@ runs:
 
     - name: Inject rebar3_audit plugin
       run: |
-        echo '{project_plugins, [{rebar3_audit, "~> 0.4"}]}.' >> rebar.config
+        echo '{project_plugins, [{rebar3_audit, "~> 0.10"}]}.' >> rebar.config
       shell: bash
 
     - name: Run audit
